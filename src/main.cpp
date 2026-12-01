@@ -328,6 +328,10 @@ class Ncaabb10App : public rex::app::TitleApp {
         // The title renders 16:9; keep that shape on 16:10 and ultrawide displays.
         {"ui.aspect_ratio", "16:9"},
         {"gpu.d3d12.allow_tearing", "false"},
+        // The same for Vulkan (Linux): without vsync the SDK picks the immediate present mode,
+        // which tears. Mailbox shows the newest whole frame on each refresh, as the flip model
+        // does on Direct3D 12; drivers without it fall back to FIFO relaxed, then FIFO.
+        {"gpu.vulkan.allow_present_mode_immediate", "false"},
         // The practice court behind the main menu reinterprets its depth buffer as a 640 wide 4x
         // MSAA target with an unclipped rectangle and an 8192 scissor. Without running that
         // draw's vertex shader on the CPU the SDK sizes the target to all of EDRAM; it wraps over

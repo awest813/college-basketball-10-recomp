@@ -7,7 +7,7 @@ What already holds:
 - A full Play Now game plays to the post-game menu at about 58 fps.
 - Saves, profile and Dynasty load work.
 - Both platforms build with 0 warnings.
-- The nine patch files apply to a clean v0.11.0 and produce exactly the `ncaabb10-fixes`
+- The ten patch files apply to a clean v0.11.0 and produce exactly the `ncaabb10-fixes`
   branch.
 - The working tree is clean.
 
@@ -74,11 +74,12 @@ Worked on 2026-11-25. Each item says what is done and what is still open.
    - There's no stated set of runtime libraries (libstdc++ from g++-13, `libvulkan.so.1`, SDL3's
      Wayland/X11 and audio backends).
    - The `linux-amd64` (stock SDK) preset was never built.
-8. **The Vulkan backend on Windows is slow.**
-   - **Checked:** `gpu.driver=vulkan` boots into a Play Now game and draws it the same as D3D12.
-   - It holds only about 30 fps in game on the A750, against 60 on D3D12, and logs hundreds of
-     `VulkanPipelineCache ... vertex_shader_not_found` errors.
-   - Options does not offer it. Why it's slow is not investigated.
+8. **The Vulkan backend on Windows: no longer slow (2026-11-30, see item 27).**
+   - **Checked:** `gpu.driver=vulkan` boots into a Play Now game, draws it the same as D3D12 and
+     holds 60 fps in game on the A750, at 2.0 CPU cores against D3D12's 1.3.
+   - The pipeline cache errors are fixed (item 27).
+   - Options still does not offer it: D3D12 costs less CPU, and Intel's Windows Vulkan driver has
+     no mailbox present mode, so Vulkan waits for vsync there.
 8a. **Renderer audit (Windows, D3D12, 2026-11-25).** Each setting was driven into a Play Now
     game with `NCAABB10_PERF=1`.
     - **Fixed: no shader cache in packaged builds.** The SDK's default `app.cache_root` is
@@ -159,7 +160,7 @@ Worked on 2026-11-25; items 13-16 are done.
 
 18. **The work exists only on this disk: mostly done.**
     - The project is on GitHub.
-    - The SDK branch `ncaabb10-fixes` still has no remote. Its nine patches are in `patches/`,
+    - The SDK branch `ncaabb10-fixes` still has no remote. Its ten patches are in `patches/`,
       and `tools/setup_sdk.cmd` / `.sh` rebuild the branch's source from them on a clean
       v0.11.0.
 19. **There's no regression suite or CI.**
@@ -283,7 +284,7 @@ Worked on 2026-11-25; items 13-16 are done.
         lights are untested.
       - No laptop was tried; Vulkan on a Linux PC with two cards is untested.
       - The SDK names Vulkan's setting `Config::gpu.vulkan_device` in its log; it is
-        `gpu.vulkan.device`.
+        `gpu.vulkan.device`. (Fixed in item 27.)
 
 25. **Second pass: review of item 24, startup failures (2026-11-26).** An independent review read
     the item 24 commit; its findings were checked against the SDK and fixed.
@@ -349,3 +350,36 @@ Worked on 2026-11-25; items 13-16 are done.
     - **Open:**
       - The disc setup progress and saves import screens were not looked at at 2x.
       - 4x at 4K was not looked at (no 4K display here).
+
+27. **Renderer audit, Vulkan and the log (2026-11-30).**
+    - **Fixed:**
+      - Vulkan (all of Linux) tore with vsync off: the SDK picks the immediate present mode
+        then, while D3D12 was already set never to tear. The port now disallows immediate, so
+        Vulkan uses mailbox: the newest whole frame on each refresh, like D3D12's flip model.
+      - D3D12 and Vulkan shared `<title>.xsh` with different versions, so a start on one
+        renderer emptied the other's shaders. The next Vulkan start logged 450
+        `vertex_shader_not_found` errors and rebuilt every pipeline; a D3D12 start after a Vulkan
+        one lost its shaders too. New SDK patch (`vulkan-shader-cache`): Vulkan keeps
+        `<title>.vk.xsh`, and a stored pipeline without its shaders is skipped quietly, as on
+        D3D12. The same patch logs the Vulkan device list as information under its real setting
+        name, and the one-time "frame skipped while shaders compile" note as information.
+      - A read that succeeded but took over 50 ms (a cold disk cache, WSL's `/mnt/c`) was logged as
+        a warning by the port's read timing; it is information now. Failed reads still warn.
+    - **Checked:**
+      - Windows, alternating Vulkan, D3D12, Vulkan, D3D12 starts on one cache folder: 0 errors in
+        each, and each loaded its own pipelines from the cache.
+      - Windows, a Play Now game with warm caches: Vulkan and D3D12 both hold 60 fps in game; each
+        log has 0 errors and one warning (the unimplemented Xbox Live call).
+      - Linux (WSL, llvmpipe): Vulkan presents in mailbox mode; two starts, 0 errors, and the
+        second loaded its pipelines from the cache.
+      - Minimizing the window leaves the game running at the same cost (10% GPU at the menus), as
+        a console keeps running; not changed.
+      - The ten patches apply to a clean v0.11.0 and give exactly the `ncaabb10-fixes` branch.
+      - Windows and Linux build with 0 warnings (SDK and game).
+    - **Open:**
+      - Mailbox on a real Linux GPU, and a Linux driver without it (FIFO relaxed then FIFO,
+        which waits for vsync), are untested.
+      - The only upscale filter is bilinear (720p to a 1080p display looks soft); the SDK has no
+        FSR or sharpening pass. 2x render resolution is the sharper choice where the card holds
+        60.
+      - The 30 fps pregame stretch (item 8a) and exclusive fullscreen remain as before.

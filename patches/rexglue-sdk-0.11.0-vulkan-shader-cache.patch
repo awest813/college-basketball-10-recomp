@@ -1,0 +1,79 @@
+diff --git a/docs/site/pages/appendix/storage-paths.md b/docs/site/pages/appendix/storage-paths.md
+index a6d3d5e6..7f9965c6 100644
+--- a/docs/site/pages/appendix/storage-paths.md
++++ b/docs/site/pages/appendix/storage-paths.md
+@@ -31,6 +31,7 @@ These paths are under the folder in `app.cache_root`. The variant is the render
+ |---|---|
+ | Direct3D 12 pipeline descriptions | `shaders/shareable/<TitleID>.<variant>.d3d12.xpso` |
+ | Vulkan pipeline descriptions | `shaders/shareable/<TitleID>.<variant>.vk.xpso` |
+-| Guest shaders | `shaders/shareable/<TitleID>.xsh` |
++| Guest shaders, Direct3D 12 | `shaders/shareable/<TitleID>.xsh` |
++| Guest shaders, Vulkan | `shaders/shareable/<TitleID>.vk.xsh` |
+ 
+ See [Shader Cache](../filesystem/folders-and-storage.md#shader-cache) for when the drivers write these files.
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_provider.cpp b/src/gpu/xenos/host/vulkan/vulkan_provider.cpp
+index 16c1c497..74ae7071 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_provider.cpp
++++ b/src/gpu/xenos/host/vulkan/vulkan_provider.cpp
+@@ -44,15 +44,13 @@ std::unique_ptr<VulkanProvider> VulkanProvider::Create(const bool with_gpu_emula
+ 
+   const VulkanInstance::Functions& ifn = provider->vulkan_instance_->GetFunctions();
+ 
+-  REXUI_WARN(
+-      "Available Vulkan physical devices (set Config::gpu.vulkan_device to force a "
+-      "device):");
++  REXUI_INFO("Available Vulkan physical devices (gpu.vulkan.device picks one):");
+   for (size_t physical_device_index = 0; physical_device_index < physical_devices.size();
+        ++physical_device_index) {
+     VkPhysicalDeviceProperties physical_device_properties;
+     ifn.vkGetPhysicalDeviceProperties(physical_devices[physical_device_index],
+                                       &physical_device_properties);
+-    REXUI_WARN("* {}: {}", physical_device_index,
++    REXUI_INFO("* {}: {}", physical_device_index,
+                std::string_view{physical_device_properties.deviceName});
+   }
+ 
+diff --git a/src/gpu/xenos/vulkan/command_processor.cpp b/src/gpu/xenos/vulkan/command_processor.cpp
+index 97d4eff5..a9284495 100644
+--- a/src/gpu/xenos/vulkan/command_processor.cpp
++++ b/src/gpu/xenos/vulkan/command_processor.cpp
+@@ -2159,7 +2159,8 @@ void VulkanCommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32
+     static bool skipped_incomplete_frame_logged = false;
+     if (!skipped_incomplete_frame_logged) {
+       skipped_incomplete_frame_logged = true;
+-      REXGPU_WARN(
++      // Expected while new shaders compile in the background; not a fault.
++      REXGPU_INFO(
+           "Skipping Vulkan frame presentation due to async placeholder draw "
+           "usage in this frame");
+     }
+diff --git a/src/gpu/xenos/vulkan/pipeline_cache.cpp b/src/gpu/xenos/vulkan/pipeline_cache.cpp
+index d476c48e..76069321 100644
+--- a/src/gpu/xenos/vulkan/pipeline_cache.cpp
++++ b/src/gpu/xenos/vulkan/pipeline_cache.cpp
+@@ -293,7 +293,10 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
+   }
+ 
+   auto shader_storage_file_path =
+-      shader_storage_shareable_root / std::format("{:08X}.xsh", title_id);
++      // Its own file: the Direct3D 12 cache writes {title}.xsh with a different version, and each
++      // start of the other renderer emptied the shared file, leaving every stored pipeline here
++      // without its shaders (an error for each at the next start).
++      shader_storage_shareable_root / std::format("{:08X}.vk.xsh", title_id);
+   storage_.shader_file_path = shader_storage_file_path;
+   if (!platform::OpenStorageFile(storage_.shader_file, shader_storage_file_path)) {
+     REXGPU_ERROR(
+@@ -385,6 +388,13 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
+     if (find_it != pipelines_.end()) {
+       continue;
+     }
++    // A pipeline stored without its shaders (the shader file was reset, or the process ended
++    // before they were written) is skipped, as on Direct3D 12; it is created again when drawn.
++    if (!shaders_.contains(pipeline_description.vertex_shader_hash) ||
++        (pipeline_description.pixel_shader_hash &&
++         !shaders_.contains(pipeline_description.pixel_shader_hash))) {
++      continue;
++    }
+     auto& pipeline = *pipelines_.emplace(pipeline_description, Pipeline()).first;
+     PipelineCreationArguments creation_arguments;
+     if (!TryGetPipelineCreationArgumentsForDescription(pipeline_description, &pipeline,

@@ -223,7 +223,7 @@ an extracted folder.
 
 ## Patched SDK (recommended for Release)
 
-Nine patches fix SDK 0.11.0 bugs that this game hits, or cut its cost:
+Ten patches fix SDK 0.11.0 bugs that this game hits, or cut its cost:
 
 - `patches/rexglue-sdk-0.11.0-texture-watch-race.patch`: the texture cache could stop watching a
   texture the CPU was still filling, leaving the broadcast text (score bar, lineups, rankings)
@@ -260,6 +260,12 @@ Nine patches fix SDK 0.11.0 bugs that this game hits, or cut its cost:
   `dirinfo` cache files beside its disc files at every boot; the read only game folder refuses
   them, as the console does. Each was logged as a warning; now at debug level, like the probes
   above.
+- `patches/rexglue-sdk-0.11.0-vulkan-shader-cache.patch`: Direct3D 12 and Vulkan kept their
+  shaders in one file with different versions, so a start on one renderer emptied the other's;
+  the next Vulkan start then logged an error for each stored pipeline (450 here) and rebuilt them
+  all. Vulkan now keeps its own `<title>.vk.xsh`, and a stored pipeline whose shaders are gone is
+  skipped quietly, as Direct3D 12 does. The Vulkan device list is logged as information, not
+  warnings, and names its setting right (`gpu.vulkan.device`).
 
 `tools\setup_sdk.cmd [jobs] [release|debug|relwithdebinfo|all]` sets them up beside this folder.
 It skips any step that is already done, so after a failure fix the cause and run it again:
@@ -411,6 +417,10 @@ override them) matter as well:
   60 Hz vblank, and waiting for the display's vsync as well made it miss frames whenever the two
   clocks drifted into phase (12 of 24 five-second windows at a clean 60 with vsync, 22 of 24
   without). Frames still do not tear: the swap chain shows the newest one on each refresh.
+- `gpu.vulkan.allow_present_mode_immediate=false`: the same for Vulkan (Linux). Without vsync the
+  SDK picked the immediate present mode, which tears; now it picks mailbox, which shows the newest
+  whole frame on each refresh (Mesa and NVIDIA offer it). A driver without mailbox falls back to
+  FIFO relaxed, then FIFO.
 - `gpu.anisotropic_override=-1`: the game's own texture filtering, as on the console, instead of
   the SDK's forced 4x (Options, Texture filtering, raises it).
 - `ui.aspect_ratio=16:9`: the game renders 16:9, and keeps that shape on 16:10 and ultrawide
@@ -424,9 +434,9 @@ override them) matter as well:
   costs no measurable fps. Every run, at any setting, drops to a steady 30 fps for about 30 s of
   the pregame presentation with the CPU and GPU mostly idle; it looks like the game's own pacing
   of that sequence and returns to 60 when play starts.
-- D3D12 on Windows. `--gpu.driver=vulkan` also runs there and draws the game the same, but holds
-  only about 30 fps in game on the A750 (and logs pipeline cache errors), so Options does not
-  offer it.
+- D3D12 on Windows. `--gpu.driver=vulkan` also runs there, draws the game the same and holds
+  60 fps in game on the A750, but uses more CPU (2.0 cores against 1.3), and Intel's Windows
+  Vulkan driver has no mailbox mode, so it waits for vsync there. Options does not offer it.
 
 Measuring: `NCAABB10_PERF=1` logs fps, frame times, CPU and the busiest threads every 5 s; `NCAABB10_PROFILE=1` (Windows only) adds a sampling profile of guest functions every 10 s (it
 costs fps while on), and `NCAABB10_PROFILE=callers` also names the game or SDK function behind

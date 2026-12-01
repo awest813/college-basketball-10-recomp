@@ -165,9 +165,13 @@ void TimedRead(const char* name, Func original, bool scatter, PPCContext& ctx, u
   counters.read_bytes.fetch_add(io_status && status == 0 ? io_info : 0, std::memory_order_relaxed);
   counters.read_micros.fetch_add(static_cast<uint64_t>(ms * 1000.0), std::memory_order_relaxed);
   const bool failed = (status != 0 && status != 0x103) || (io_status && io_result != 0 && io_result != 0x103);
-  if (failed || ms > 50.0) {
+  // A failed read is a fault; a slow one that succeeds is only a cold disk cache or a slow drive
+  // (a 9.7 MB read through WSL's /mnt/c took over 50 ms), so it is info.
+  if (failed) {
     REXLOG_WARN("ncaabb10: {} h={:08X} buf={:08X} len={:#x} off={:#x} -> {:08X} io=({:08X}, {:#x}) {:.1f} ms",
                 name + 7, handle, buffer, length, offset, status, io_result, io_info, ms);
+  } else if (ms > 50.0) {
+    REXLOG_INFO("ncaabb10: slow {} h={:08X} len={:#x} {:.1f} ms", name + 7, handle, length, ms);
   }
   if (status == 0xC0000005 && buffer && length && !scatter) {
     REXLOG_WARN("ncaabb10: failed read stack {}", GuestBacktrace(base, caller_sp, caller_lr));
