@@ -118,8 +118,9 @@ Worked on 2026-11-25. Each item says what is done and what is still open.
     - create-a-player (`createplayercache1.big`)
     - practice and the tutorials
     - the attract and tutorial movies (`data/gfx/movies/*.vp6`); the boot logo movies play
-11. **The longest run was 51 minutes.** No multi-hour session or season simulation was run, and
-    memory growth over time was never tracked.
+11. **Long runs: two hours, two games (2026-11-30, item 29).** No season simulation was run.
+    Memory grew 69 MB over the first game and 34 MB over the second, flat between them; whether
+    that keeps growing over more games is open.
 12. **Audio was checked only by measurement.**
     - The record shows levels and dropouts from `NCAABB10_AUDIO_DUMP` and
       `tools/audio_check.py`, and no listening check.
@@ -431,3 +432,45 @@ Worked on 2026-11-25; items 13-16 are done.
       - Linux Automatic on a PC with a real GPU and llvmpipe both listed is untested (WSL lists
         only llvmpipe).
       - Display scaling at 125-200% was not tried on a real display setting.
+
+29. **Build and run stability (2026-11-30).** A from-scratch setup and build on each platform, in
+    a fresh clone with nothing set up, and a two-hour run.
+    - **Fixed (three setup bugs, none seen before because the working setup was built once and
+      kept):**
+      - Windows: CMake took an extension-less `python3` shell shim on PATH (a Git Bash setup
+        has one) for Python; cmd cannot run it, and glslang stopped configuring with "list GET
+        given empty list". `check_tools.cmd` now finds the first `python.exe` on PATH (not the
+        Microsoft Store alias), says to install Python when there is none, and `build_sdk.cmd`
+        hands it to CMake.
+      - Both: a second run of `setup_sdk` failed. Each patch was checked alone with a reverse
+        `git apply`, and `quiet-file-probes` no longer reverses once `quiet-read-only-creates`
+        has changed the same lines; an update that adds patches would hit it too. The scripts
+        now build v0.11.0 plus every patch in a scratch index and compare the whole source with
+        it: equal does nothing, clean v0.11.0 applies them, the tree the last run applied (kept
+        in the SDK's `.git`) starts over from v0.11.0 with the current set, and anything else
+        (edits of your own) stops with how to start over. Checked on a throwaway clone with both
+        scripts: applied already, an older set replaced, a local edit refused with nothing
+        changed, a clean v0.11.0 patched; the development branch reads as applied already.
+      - Linux: `build_vulkan_deps.sh` built in one fixed `~/.cache` folder, and CMake refuses a
+        build folder made for another source path, so a second checkout (or a moved one) failed.
+        The folder is now keyed by the deps folder's path.
+    - **Checked:**
+      - Windows: a clone at the fix commits, `tools\setup_sdk.cmd` (SDK and Vulkan clones from
+        GitHub, eleven patches, SDK build) then `build_win.cmd`: 0 warnings, and the exe booted
+        to the title with 0 errors. A second `setup_sdk.cmd` said the patches are applied and
+        finished.
+      - Linux (WSL): the same with `tools/setup_sdk.sh` twice and `build_linux.sh`: 0 warnings;
+        the second setup said applied already; the game booted with 0 errors and 0 warnings
+        (mailbox present mode).
+      - A two-hour run (`NCAABB10_PERF=1`): a Play Now game to the post-game menu, Rematch, a
+        second full game, then 19 minutes on the post-game menu, in one process. 0 errors; one
+        warning in 4407 log lines (the unimplemented Xbox Live call). Handles about 1430 and 68
+        threads throughout. Private memory 1705 MB at tip-off, 1774 MB after the first game,
+        1808 MB after the second, flat on the menus. The second game, with nothing else
+        running, averaged 58.3 fps; 20 of its 38 five-second windows under 45 fps sat at 30, the
+        game's own pacing of presentation scenes (item 8a). The post-game menu held 60.7.
+    - **Open:**
+      - Whether memory keeps growing by about 34 MB a game over more games (texture and
+        pipeline caches filling, or a leak); a three-game run would tell.
+      - The first hour of the run shared the CPU with the two from-scratch builds; its frame
+        times are not a clean measurement.
