@@ -1604,17 +1604,19 @@ class OptionsDialog final : public rex::ui::DialogBase {
     } else {
       io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     }
-    // Esc, or B or Start on a controller, closes Options. B only when it is not backing out of
-    // a list or a slider: last frame nothing was open or being changed. Start not with Back held:
-    // Back + Start is the shortcut, which closes Options itself.
+    // Esc, or B or Start on a controller, closes Options. Esc and B only when they are not backing
+    // out of a list, a slider, a text field or a question: last frame nothing was open or being
+    // changed (Esc closed Options along with an open list). Start not with Back held: Back +
+    // Start is the shortcut, which closes Options itself.
     // While a key binding waits for a key, every key belongs to it (Esc held cancels it).
     const bool capturing = capture_ != nullptr;
-    // The SDK holds key presses back from the input system, where the capture reads them, while
-    // ImGui wants the keyboard. Keyboard navigation claims it, so it lets go while a key is
-    // awaited (the rows are disabled then, so a key cannot press anything here either).
-    io.ConfigNavCaptureKeyboard = !capturing;
+    // Keyboard navigation does not claim the keyboard, as in the launcher. Claimed, the SDK held
+    // every key back from its hotkeys (F1 did not close Options, F11 did not toggle fullscreen)
+    // and from the input system, where a key binding capture reads it. The game gets nothing:
+    // Options blocks its input while open. (Typing in a text field still claims the keyboard.)
+    io.ConfigNavCaptureKeyboard = false;
     bool open = capturing ||
-                (!ImGui::IsKeyPressed(ImGuiKey_Escape, false) &&
+                (!(ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !backing_out_) &&
                  !(ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false) &&
                    !ImGui::IsKeyDown(ImGuiKey_GamepadBack)) &&
                  !(ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) && !busy_));
@@ -1823,9 +1825,9 @@ class OptionsDialog final : public rex::ui::DialogBase {
                                  "D-pad or left stick, {} to choose, {} to go back or close.",
                                  pad.choose, pad.back));
     }
-    busy_ = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) || ImGui::IsAnyItemActive() ||
-            ImGui::IsKeyDown(ImGuiKey_GamepadFaceRight) || capture_ != nullptr ||
-            confirm_ != Confirm::kNone;
+    backing_out_ = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) ||
+                   ImGui::IsAnyItemActive() || capture_ != nullptr || confirm_ != Confirm::kNone;
+    busy_ = backing_out_ || ImGui::IsKeyDown(ImGuiKey_GamepadFaceRight);
     ImGui::End();
     if (!open) {
       confirm_ = Confirm::kNone;
@@ -1896,13 +1898,14 @@ class OptionsDialog final : public rex::ui::DialogBase {
       return;
     }
     ImGui::SameLine();
-    // The cursor starts on Cancel, so a stray A press does nothing; B cancels too.
+    // The cursor starts on Cancel, so a stray A press does nothing; B and Esc cancel too.
     if (confirm_focus_) {
       ImGui::SetKeyboardFocusHere();
       ImGui::SetNavCursorVisible(true);
       confirm_focus_ = false;
     }
-    if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) {
+    if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
+        ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
       refocus_ = confirm_;  // Back on the button that asked; Cancel itself goes away.
       confirm_ = Confirm::kNone;
     }
@@ -1958,23 +1961,35 @@ class OptionsDialog final : public rex::ui::DialogBase {
       return;
     }
     // The renderer's setting holds the card this run started on. At -1 the renderer chose: on
-    // Direct3D 12 the first card listed (ChooseGraphicsCard leaves it at -1 when that is the
-    // fastest), on Vulkan by the features it wants.
+    // Direct3D 12 adapter 0 (ChooseGraphicsCard leaves it at -1 when that is the fastest), on
+    // Vulkan by the features it wants (only when no GPU was listed).
     const std::string running = GetText(list.setting);
-    const char* in_use = "the one the renderer chose";
+    const GraphicsCard* in_use = nullptr;
     for (const GraphicsCard& card : list.cards) {
-      if (std::to_string(card.index) == running ||
-          (running == "-1" && list.preferred == 0 && &card == &list.cards[0])) {
-        in_use = card.name.c_str();
+#if defined(_WIN32)
+      const bool default_card = running == "-1" && card.index == 0;
+#else
+      const bool default_card = false;
+#endif
+      if (std::to_string(card.index) == running || default_card) {
+        in_use = &card;
       }
     }
+    const char* in_use_name = in_use ? in_use->name.c_str() : "the one the renderer chose";
     if (list.cards.size() == 1) {
       ImGui::Text("Graphics card: %s", list.cards[0].name.c_str());
       ImGui::SetItemTooltip("Rendering with %s.", list.api);
       return;
     }
+    // Automatic sets the renderer's setting at the lowest layer, so the setting in ncaabb10.toml
+    // (F4's "Save to config" writes it too) or on the command line wins over it. Say so rather
+    // than name a card that is not the one in use.
+    const bool overridden = g_graphics_card_at_start.empty() && list.preferred >= 0 && in_use &&
+                            in_use != &list.cards[static_cast<size_t>(list.preferred)];
     std::vector<std::string> labels = {
-        list.preferred >= 0 ? "Automatic: " + list.cards[list.preferred].name : "Automatic"};
+        overridden ? std::string("Automatic: overridden, see tip")
+        : list.preferred >= 0 ? "Automatic: " + list.cards[list.preferred].name
+                              : "Automatic"};
     for (const GraphicsCard& card : list.cards) {
       labels.push_back(card.name);
     }
@@ -2000,9 +2015,15 @@ class OptionsDialog final : public rex::ui::DialogBase {
         g_next_start.erase("ncaabb10.graphics_card");  // What this run uses: no restart needed.
       }
     }
-    ImGui::SetItemTooltip("In use: %s (%s).\nAutomatic takes the fastest card: on a laptop, the "
-                          "dedicated one\nrather than the one built into the processor.",
-                          in_use, list.api);
+    if (overridden) {
+      ImGui::SetItemTooltip("In use: %s (%s), set by %s in ncaabb10.toml or on the\n"
+                            "command line. Remove it there for Automatic, or choose a card here.",
+                            in_use_name, list.api, list.setting);
+    } else {
+      ImGui::SetItemTooltip("In use: %s (%s).\nAutomatic takes the fastest card: on a laptop, the "
+                            "dedicated one\nrather than the one built into the processor.",
+                            in_use_name, list.api);
+    }
   }
 
   // Puts the controller cursor on the next button if a canceled question came from it.
@@ -2124,6 +2145,7 @@ class OptionsDialog final : public rex::ui::DialogBase {
 
   rex::ui::IUISystem& ui_;
   bool busy_ = true;
+  bool backing_out_ = false;  // Last frame: a list, slider, text field or question was open.
   char gamertag_[16] = {};  // A gamertag is at most 15 characters.
   std::unique_ptr<rex::hid::IKeyCapture> capture_;
   int capturing_ = -1;  // The kKeyRows index awaiting a key.
@@ -2908,10 +2930,14 @@ void ChooseGraphicsCard(rex::SettingsRegistry& settings) {
     return;
   }
   const GraphicsCard& card = list.cards[static_cast<size_t>(pick)];
-  if (!chosen && pick == 0) {
+#if defined(_WIN32)
+  // Direct3D 12 at -1 renders on adapter 0. (Vulkan's own pick goes by features and could take
+  // a software renderer, so there the index is always set.)
+  if (!chosen && card.index == 0) {
     REXLOG_INFO("ncaabb10: graphics card {} (the fastest, the renderer's own pick)", card.name);
     return;
   }
+#endif
   const rex::SettingLayer layer = chosen ? rex::SettingLayer::kEnvironment : rex::SettingLayer::kTitle;
   if (auto set = settings.SetText(layer, list.setting, std::to_string(card.index)); !set) {
     REXLOG_WARN("ncaabb10: could not set {}: {}", list.setting, set.error().GetDescription());

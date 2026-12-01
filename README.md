@@ -123,7 +123,10 @@ the dedicated card, where the SDK alone would take the first one the system list
 one built into the processor. Options, Graphics card, picks another; the choice is kept by the
 card's name, and a card that is gone or cannot run Direct3D 12 falls back to the fastest. The log
 lists the cards at startup. `--gpu.d3d12.adapter=<n>` (Windows) or `--gpu.vulkan.device=<n>`
-(Linux) on the command line still overrides it.
+(Linux), on the command line or in `ncaabb10.toml`, overrides Automatic (Options then says
+"Automatic: overridden" and names the card in use); a card chosen by name in Options wins over it.
+On Linux, Automatic takes the first dedicated card, else the first other GPU, never Mesa's
+software renderer while a GPU is there.
 
 ### Saves
 
@@ -223,7 +226,7 @@ an extracted folder.
 
 ## Patched SDK (recommended for Release)
 
-Ten patches fix SDK 0.11.0 bugs that this game hits, or cut its cost:
+Eleven patches fix SDK 0.11.0 bugs that this game hits, or cut its cost:
 
 - `patches/rexglue-sdk-0.11.0-texture-watch-race.patch`: the texture cache could stop watching a
   texture the CPU was still filling, leaving the broadcast text (score bar, lineups, rankings)
@@ -266,6 +269,10 @@ Ten patches fix SDK 0.11.0 bugs that this game hits, or cut its cost:
   all. Vulkan now keeps its own `<title>.vk.xsh`, and a stored pipeline whose shaders are gone is
   skipped quietly, as Direct3D 12 does. The Vulkan device list is logged as information, not
   warnings, and names its setting right (`gpu.vulkan.device`).
+- `patches/rexglue-sdk-0.11.0-crash-dialog.patch`: the crash dialog was titled "ReXGlue" and
+  named the exe; it now carries the game's name and says where the log is. Shown on the crashed
+  thread it closed by itself within seconds in four of six test crashes, taking the process with
+  it; it now runs on a thread of its own and stays until closed.
 
 `tools\setup_sdk.cmd [jobs] [release|debug|relwithdebinfo|all]` sets them up beside this folder.
 It skips any step that is already done, so after a failure fix the cause and run it again:
@@ -316,7 +323,8 @@ anyway, and logs it at debug level instead of the SDK's two errors per free.
 
 ### Crashes
 
-A crash ends the log with a crash report and shows a dialog that says so. The report has the
+A crash ends the log with a crash report and shows a dialog that says so and where the log is
+(on Linux the same text goes to the terminal). The report has the
 exception, the registers, and a backtrace whose frames are `module+offset`. To name them:
 
 ```

@@ -219,8 +219,10 @@ GraphicsCards List() {
     std::vector<vk::PhysicalDevice> devices(count);
     if (enumerate(instance, &count, devices.data()) >= 0) {  // VK_INCOMPLETE is fine too.
       devices.resize(count);
-      // Without a dedicated card preferred stays -1: the renderer chooses, weighing the features
-      // it wants.
+      // The first dedicated card, else the first other GPU (one built into the processor). The
+      // renderer's own choice weighs only features, which Mesa's software renderer has too, and
+      // keeps the loader's order on a tie, so it could take llvmpipe over a real GPU. With no GPU
+      // at all (only llvmpipe) preferred stays -1 and the renderer takes what there is.
       for (uint32_t i = 0; i < count; ++i) {
         // The whole structure is about 800 bytes; give it room to spare.
         alignas(16) unsigned char buffer[4096] = {};
@@ -235,6 +237,9 @@ GraphicsCards List() {
           out.preferred = static_cast<int>(out.cards.size());
         }
         out.cards.push_back({start.device_name, static_cast<int>(i)});
+      }
+      if (out.preferred < 0 && !out.cards.empty()) {
+        out.preferred = 0;
       }
     }
   }

@@ -7,7 +7,7 @@ What already holds:
 - A full Play Now game plays to the post-game menu at about 58 fps.
 - Saves, profile and Dynasty load work.
 - Both platforms build with 0 warnings.
-- The ten patch files apply to a clean v0.11.0 and produce exactly the `ncaabb10-fixes`
+- The eleven patch files apply to a clean v0.11.0 and produce exactly the `ncaabb10-fixes`
   branch.
 - The working tree is clean.
 
@@ -160,7 +160,7 @@ Worked on 2026-11-25; items 13-16 are done.
 
 18. **The work exists only on this disk: mostly done.**
     - The project is on GitHub.
-    - The SDK branch `ncaabb10-fixes` still has no remote. Its ten patches are in `patches/`,
+    - The SDK branch `ncaabb10-fixes` still has no remote. Its eleven patches are in `patches/`,
       and `tools/setup_sdk.cmd` / `.sh` rebuild the branch's source from them on a clean
       v0.11.0.
 19. **There's no regression suite or CI.**
@@ -320,7 +320,8 @@ Worked on 2026-11-25; items 13-16 are done.
       - Windows and Linux build with 0 warnings. A system header update had left the Linux
         precompiled header stale; it was rebuilt.
     - **Open:**
-      - The SDK's crash dialog is still titled "ReXGlue" (hard-coded in rexbase).
+      - The SDK's crash dialog is still titled "ReXGlue" (hard-coded in rexbase). (Fixed in
+        item 28.)
       - The "no card can run the game" box couldn't be shown with the fallback in place (no card
         here fails); it was looked at with an earlier build of the same text.
 
@@ -383,3 +384,50 @@ Worked on 2026-11-25; items 13-16 are done.
         FSR or sharpening pass. 2x render resolution is the sharper choice where the card holds
         60.
       - The 30 fps pregame stretch (item 8a) and exclusive fullscreen remain as before.
+
+28. **Fourth pass: an independent review, the crash dialog, the setup screens (2026-11-30).** A
+    review of the four commits since 998455d found four defects; three are fixed, one is left as
+    harmless.
+    - **Fixed:**
+      - In game, Options held F1, F11 and F4 back from their hotkeys: keyboard navigation claimed
+        the keyboard. F1 did not close Options and F11 did not toggle fullscreen (its label says
+        it does). Options now leaves the keyboard unclaimed, as the launcher does; the game still
+        gets nothing, as Options blocks its input.
+      - A graphics card index in `ncaabb10.toml` (F4's "Save to config" writes one) or on the
+        command line overrides Automatic, while Options named the fastest card as in use. It now
+        says "Automatic: overridden, see tip", and the tip names the card in use and the setting.
+      - On Linux the "renderer's own pick" shortcut compared a list position with a device index;
+        with Mesa's software renderer as device 0 Automatic set nothing, and the SDK, which keeps
+        the loader's order on a tie, could take llvmpipe. Automatic now always sets the device on
+        Linux, and takes the first other GPU when there is no dedicated one.
+      - The crash dialog was titled "ReXGlue" and said "ncaabb10 crashed. The log file has the
+        details." New SDK patch (`crash-dialog`): titled and worded "NCAA Basketball 10", with
+        where the log is. Shown on the crashed thread it closed by itself within seconds in four
+        of six test crashes (the process then ended); on its own thread it stayed for 40 s in four
+        of four.
+      - Esc closed Options outright even with a list open or a question asked ("Quit to the
+        desktop?"), where B backs out first. Esc now closes the list or cancels the question
+        first, as B does.
+    - **Left:** re-picking a saved card that cannot run Direct3D 12 shows Automatic again with no
+      restart flagged. True to what runs; that card is never used.
+    - **Checked (Windows):**
+      - In game: F1 opened Options, Down three times moved the focus, F11 went fullscreen with
+        Options open (2x there) and back, F1 closed it.
+      - In game at the title screen: Enter in Options opened the Aspect ratio list and the game
+        stayed on "Press Start" (Enter is Start on the keyboard controller). Esc closed the list,
+        a second Esc closed Options.
+      - Linux (WSL): two starts, 0 errors and 0 warnings.
+      - `--gpu.d3d12.adapter=1`: the game ran on the UHD 770, and Options said "Automatic:
+        overridden" with the UHD named in the tip.
+      - `NCAABB10_TEST_CRASH=1`: the dialog is titled "NCAA Basketball 10", says it crashed and
+        gives the log folder.
+      - The disc setup progress (the real ISO, stopped part way) and the saves import screens at
+        1920x1080: 2x, nothing clipped.
+      - The game window is per-monitor DPI aware (v2), so Windows display scaling does not blur
+        it; the launcher and Options scale by window size.
+      - The eleven patches apply to a clean v0.11.0 and give exactly the `ncaabb10-fixes` branch.
+      - Windows and Linux build with 0 warnings (SDK and game).
+    - **Open:**
+      - Linux Automatic on a PC with a real GPU and llvmpipe both listed is untested (WSL lists
+        only llvmpipe).
+      - Display scaling at 125-200% was not tried on a real display setting.

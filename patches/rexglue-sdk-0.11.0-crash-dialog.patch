@@ -1,0 +1,104 @@
+diff --git a/include/rex/platform/process.h b/include/rex/platform/process.h
+index 5d84601b..6798ecb2 100644
+--- a/include/rex/platform/process.h
++++ b/include/rex/platform/process.h
+@@ -193,6 +193,13 @@ enum class MessageType : u8 {
+  */
+ REX_API void ShowMessageBox(MessageType type, std::string_view message);
+ 
++/**
++ * The same with a title of the caller's choosing (the one above says "ReXGlue").
++ *
++ * @param title The UTF-8 title.
++ */
++REX_API void ShowMessageBox(MessageType type, std::string_view title, std::string_view message);
++
+ }  // namespace rex
+ 
+ namespace rex::platform {
+@@ -202,6 +209,9 @@ struct CrashReporterOptions {
+   // NOLINTNEXTLINE(readability-redundant-member-init): designated initializers omit this field
+   std::string app_name = {};
+   bool show_dialog = false;
++  /** A paragraph added to the dialog, such as where the log is. */
++  // NOLINTNEXTLINE(readability-redundant-member-init): designated initializers omit this field
++  std::string dialog_note = {};
+ };
+ 
+ /**
+diff --git a/src/base/crash.cpp b/src/base/crash.cpp
+index 4825aa0c..e863b86c 100644
+--- a/src/base/crash.cpp
++++ b/src/base/crash.cpp
+@@ -252,8 +252,16 @@ void EndReport() {
+   std::fflush(stdout);
+   std::fflush(stderr);
+   if (g_options.show_dialog) {
+-    ShowMessageBox(MessageType::kError,
+-                   std::format("{} crashed. The log file has the details.", g_options.app_name));
++    std::string text = std::format("{} crashed. The log file has the details.", g_options.app_name);
++    if (!g_options.dialog_note.empty()) {
++      text += "\n\n";
++      text += g_options.dialog_note;
++    }
++    // On a thread of its own, while the crashed one waits without running anything queued to it.
++    // Shown on the crashed thread (often a title thread the runtime still delivers callbacks to),
++    // the box closed by itself within seconds in some runs and the process ended with it.
++    std::thread box([&text] { ShowMessageBox(MessageType::kError, g_options.app_name, text); });
++    box.join();
+   }
+ }
+ 
+diff --git a/src/base/system_posix.cpp b/src/base/system_posix.cpp
+index 51eb5dcd..a8610295 100644
+--- a/src/base/system_posix.cpp
++++ b/src/base/system_posix.cpp
+@@ -5,6 +5,10 @@
+ namespace rex {
+ 
+ void ShowMessageBox(MessageType type, std::string_view message) {
++  ShowMessageBox(type, "ReXGlue", message);
++}
++
++void ShowMessageBox(MessageType type, std::string_view title, std::string_view message) {
+   const char* level = "INFO";
+   switch (type) {
+     case MessageType::kInfo:
+@@ -17,7 +21,8 @@ void ShowMessageBox(MessageType type, std::string_view message) {
+       level = "ERROR";
+       break;
+   }
+-  std::fprintf(stderr, "[%s] %.*s\n", level, static_cast<int>(message.size()), message.data());
++  std::fprintf(stderr, "[%s] %.*s: %.*s\n", level, static_cast<int>(title.size()), title.data(),
++               static_cast<int>(message.size()), message.data());
+   std::fflush(stderr);
+ }
+ 
+diff --git a/src/base/system_win.cpp b/src/base/system_win.cpp
+index 0e79fff7..59a2e1c9 100644
+--- a/src/base/system_win.cpp
++++ b/src/base/system_win.cpp
+@@ -9,8 +9,11 @@
+ namespace rex {
+ 
+ void ShowMessageBox(MessageType type, std::string_view message) {
++  ShowMessageBox(type, "ReXGlue", message);
++}
++
++void ShowMessageBox(MessageType type, std::string_view title, std::string_view message) {
+   UINT flags = MB_OK | MB_TOPMOST | MB_SETFOREGROUND;
+-  const wchar_t* title = L"ReXGlue";
+   switch (type) {
+     case MessageType::kInfo:
+       flags |= MB_ICONINFORMATION;
+@@ -23,7 +26,9 @@ void ShowMessageBox(MessageType type, std::string_view message) {
+       break;
+   }
+   auto wide = rex::string::ToUTF16(message);
+-  ::MessageBoxW(nullptr, reinterpret_cast<const wchar_t*>(wide.c_str()), title, flags);
++  auto wide_title = rex::string::ToUTF16(title);
++  ::MessageBoxW(nullptr, reinterpret_cast<const wchar_t*>(wide.c_str()),
++                reinterpret_cast<const wchar_t*>(wide_title.c_str()), flags);
+ }
+ 
+ }  // namespace rex

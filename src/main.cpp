@@ -430,11 +430,23 @@ class Ncaabb10App : public rex::app::TitleApp {
     } else {
       text = "The game could not start.";
     }
+    text += std::format("\n\nDetails: {}\n\n{}", message, LogFolderNote());
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "NCAA Basketball 10", text.c_str(), nullptr);
+  }
+
+  // The crash dialog: the SDK titled it "ReXGlue" and named the exe ("ncaabb10 crashed. The log
+  // file has the details.") without saying where that file is.
+  rex::platform::CrashReporterOptions GetCrashOptions() override {
+    rex::platform::CrashReporterOptions options = TitleApp::GetCrashOptions();
+    options.app_name = "NCAA Basketball 10";
+    options.dialog_note = LogFolderNote();
+    return options;
+  }
+
+  std::string LogFolderNote() const {
     std::error_code ec;
     const std::filesystem::path logs = std::filesystem::absolute(log_root.Get(), ec);
-    text += std::format("\n\nDetails: {}\n\nThe log is in {}", message,
-                        rex::string::PathToUTF8(logs.lexically_normal()));
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "NCAA Basketball 10", text.c_str(), nullptr);
+    return std::format("The log is in {}", rex::string::PathToUTF8(logs.lexically_normal()));
   }
 
   rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {
