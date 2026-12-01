@@ -228,7 +228,7 @@ an extracted folder.
 
 ## Patched SDK (recommended for Release)
 
-Eleven patches fix SDK 0.11.0 bugs that this game hits, or cut its cost:
+Twelve patches fix SDK 0.11.0 bugs that this game hits, or cut its cost:
 
 - `patches/rexglue-sdk-0.11.0-texture-watch-race.patch`: the texture cache could stop watching a
   texture the CPU was still filling, leaving the broadcast text (score bar, lineups, rankings)
@@ -275,6 +275,12 @@ Eleven patches fix SDK 0.11.0 bugs that this game hits, or cut its cost:
   named the exe; it now carries the game's name and says where the log is. Shown on the crashed
   thread it closed by itself within seconds in four of six test crashes, taking the process with
   it; it now runs on a thread of its own and stays until closed.
+- `patches/rexglue-sdk-0.11.0-event-handoff.patch` (Linux and macOS): setting an auto reset event
+  left the signal for whichever thread checked first, where Windows and the console hand it to a
+  thread already waiting. The loading screen's main loop leaves a critical section and enters it
+  again at once, so it took the signal meant for the loader queued on that section every time:
+  the game stayed on its first "LOADING..." screen. The event now hands its signal to the
+  longest waiting thread, and passes it on if that thread stops waiting first.
 
 `tools\setup_sdk.cmd [jobs] [release|debug|relwithdebinfo|all]` sets them up beside this folder.
 It skips any step that is already done, so after a failure fix the cause and run it again:
@@ -519,10 +525,12 @@ arguments. It builds the Vulkan pieces with `tools/build_vulkan_deps.sh` and the
 Run it like the Windows build: `ncaabb10 --title.game_root=<assets>`. Checked under WSL2 on
 2026-11-24: boots through the intros to the title screen and into the first-run profile screens
 with a controller (the input feed works the same way), and renders the same as on Windows. WSL has
-only Mesa's CPU Vulkan driver (llvmpipe), so it runs at about 30-40 fps there on 8 cores. Since
-then it stops at the first "LOADING..." screen under WSL (2026-12-01, GAPS item 31), with or
-without sound. WSLg's PulseAudio server now gives it sound output (5.1, "RDP Sink"; SDL3 is built
-with PipeWire, PulseAudio and ALSA). Not yet tried on a Linux machine with a real GPU.
+only Mesa's CPU Vulkan driver (llvmpipe), so it runs at about 30-40 fps there on 8 cores. On
+2026-12-01 it stopped at the first "LOADING..." screen: an SDK event bug starved the loader thread
+(the event handoff patch above, GAPS item 31). With that patch it reaches the title screen again.
+The Linux build needs the SDK rebuilt with the patch. WSLg's PulseAudio server gives it sound output
+(5.1, "RDP Sink"; SDL3 is built with PipeWire, PulseAudio and ALSA). Not yet tried on a Linux
+machine with a real GPU.
 
 ## Automated testing
 

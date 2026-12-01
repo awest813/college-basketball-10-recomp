@@ -162,7 +162,7 @@ Worked on 2026-11-25; items 13-16 are done.
 
 18. **The work exists only on this disk: mostly done.**
     - The project is on GitHub.
-    - The SDK branch `ncaabb10-fixes` still has no remote. Its eleven patches are in `patches/`,
+    - The SDK branch `ncaabb10-fixes` still has no remote. Its twelve patches are in `patches/`,
       and `tools/setup_sdk.cmd` / `.sh` rebuild the branch's source from them on a clean
       v0.11.0.
 19. **There's no regression suite or CI.**
@@ -533,19 +533,33 @@ Worked on 2026-11-25; items 13-16 are done.
       - No dropouts in the capture.
       - The SDK tells the game "analog surround" for a stereo device and "Dolby Digital" for a
         5.1 one; the game mixes 5.1 either way.
-    - **Found, not fixed: Linux stops at the first loading screen under WSL.** With the 11 patches
-      and today's code, `build_linux.sh` builds with 0 warnings and the game starts with 0
-      errors, but stays on the "LOADING..." screen (screenshots at 12, 30 and 55 s), silent, and
-      reads nothing after its first 5 s. On 2026-11-24 it reached the title. Audio is not the
-      cause: it stops the same way with `--apu.driver=none` and with no device at all, and
-      Windows boots with `--apu.driver=none`. Under gdb:
-      - The main thread runs its frame loop (`sub_827A91A8`, a full core) drawing the loading
-        screen. The guest tick count advances normally.
-      - A loader thread (`XThreadF31FD6C0`) waits with no timeout to enter the critical section
-        at guest `0x831FC6C8`, which the main loop also uses (`r26`). The section is held once,
-        with one waiter, by the thread object `0x30020010`, unchanged over 2 s. Every other game
-        thread, the file system ones included, waits for work, and the XMA decoder has none.
-      - On Windows the matching thread creates an XMP listener (`mask 0x20`) and continues 6.0 s
-        later, creating `HDDCache` and the movie threads; on Linux it never continues.
-      - Next: name the owner of `0x831FC6C8` (likely the main thread, holding it through the
-        loop), then bisect the patches and port changes since 2026-11-24 on Linux.
+    - **Found and fixed: Linux stopped at the first loading screen under WSL.** It stayed on
+      "LOADING...", silent, reading nothing after its first 5 s (on 2026-11-24 it reached the
+      title). Not audio: the same with `--apu.driver=none` and with no device.
+      - Ruled out: the 11-24 game source builds and stops the same way against today's SDK; so
+        do fresh `user` and `cache` folders, the old Vulkan present mode and no shader cache.
+      - The cause, under gdb: the loading screen's main loop (`sub_827A91A8`) holds the critical
+        section at guest `0x831FC6C8`. Every 500 ms of guest time it leaves it, draws a frame
+        and enters it again (`sub_82779F38`); gdb counted 14 of these in 7 s. A loader thread
+        (`XThreadF31FD6C0`) waits on that section and never got in. The SDK's POSIX auto reset
+        event left a set signal for whichever thread checked first. Leave set it for the queued
+        loader, then the main thread, entering again at once, took it first, every time. Windows
+        (native events) and the console hand the signal to a thread already waiting. 11-24 was
+        luck of timing: nothing in the race changed since.
+      - Fix: `patches/rexglue-sdk-0.11.0-event-handoff.patch`, `threading_posix.cpp` only.
+        Setting an auto reset event hands its signal to the longest registered waiter that one
+        object satisfies. A thread that stops waiting before taking it passes it on. Waits that
+        do not register (non-alertable single waits) can no longer take a signal handed to
+        another. A new unit test checks that a newcomer's wait times out while the queued
+        thread wakes. The 12 `[posix_wait]` tests pass five runs out of five. Without the change
+        the new test fails, as it should. The rest of the SDK suite gives the same results with
+        and without the change for three fixed test orders (`--rng-seed 1`, `2` and `3`, the same
+        binary with either `librexbase.so`). Under WSL that suite fails either way:
+        - 9-52 failed cases, depending on order;
+        - a SIGSEGV in the kernel title tests (`title_runtime_test.cpp:90`), which Catch2 then
+          reports without end: 45 GB of log in 10 minutes.
+        That is upstream's to look at (it does not touch the game).
+      - After it: the game loads past that point (`HDDCache` and the movie threads start, 23
+        threads against 14) and shows the title screen with PRESS START at 45 s and 70 s. The one
+        error in its log ("indirect buffer failed to execute a packet") came as `timeout`
+        ended the title. Windows is unaffected: it does not build this file.

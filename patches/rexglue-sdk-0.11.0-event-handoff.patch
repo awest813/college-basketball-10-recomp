@@ -1,0 +1,202 @@
+diff --git a/src/base/threading_posix.cpp b/src/base/threading_posix.cpp
+index a6af14ea..1ad49df6 100644
+--- a/src/base/threading_posix.cpp
++++ b/src/base/threading_posix.cpp
+@@ -336,10 +336,18 @@ class Waiter {
+     }
+   }
+ 
++  /**
++   * Whether an auto reset event may hand its signal straight to this thread's current wait: true
++   * when that one object completes the wait. Set by the waiting thread before it registers.
++   */
++  void SetGrantable(bool grantable) { grantable_.store(grantable, std::memory_order_relaxed); }
++  bool IsGrantable() const { return grantable_.load(std::memory_order_relaxed); }
++
+  private:
+   std::mutex mutex_;
+   std::condition_variable changed_;
+   u64 sequence_ = 0; /**< Protected by mutex_. */
++  std::atomic<bool> grantable_{false};
+ };
+ 
+ Waiter& CurrentWaiter(bool alertable);
+@@ -485,6 +493,7 @@ class PosixConditionBase {
+     std::vector<PosixConditionBase*> order(handles.begin(), handles.end());
+     std::ranges::sort(order, std::less<>{});
+     order.erase(std::ranges::unique(order).begin(), order.end());
++    waiter.SetGrantable(!wait_all || order.size() == 1);
+     WaitRegistration registration(waiter, order);
+     while (true) {
+       const u64 seen = waiter.GetSequence();
+@@ -493,7 +502,7 @@ class PosixConditionBase {
+         DispatchCurrentThreadUserCallback();
+         return std::make_pair(WaitResult::kUserCallback, size_t{0});
+       }
+-      if (auto result = TryComplete(handles, order, wait_all)) {
++      if (auto result = TryComplete(handles, order, wait_all, waiter)) {
+         return *result;
+       }
+       if (DeadlinePassed(deadline)) {
+@@ -517,6 +526,7 @@ class PosixConditionBase {
+     std::lock_guard<std::mutex> lock(mutex_);
+     if (auto it = std::ranges::find(waiters_, &waiter); it != waiters_.end()) {
+       waiters_.erase(it);
++      Unregistered(waiter);
+     }
+   }
+ 
+@@ -529,6 +539,13 @@ class PosixConditionBase {
+   inline virtual void PostExecution() = 0;
+   virtual bool TakeAbandoned() { return false; }
+ 
++  /** GetSignaled for a registered waiter, which may hold a signal handed to it alone. */
++  virtual bool IsSignaledFor(const Waiter& /*waiter*/) const { return GetSignaled(); }
++  /** PostExecution for a registered waiter whose wait this object completed. */
++  virtual void PostExecutionFor(const Waiter& /*waiter*/) { PostExecution(); }
++  /** Called with mutex_ held after a waiter leaves this object. */
++  virtual void Unregistered(Waiter& /*waiter*/) {}
++
+   /** Wakes everything blocked on this object. Callers hold mutex_. */
+   void NotifyWaiters() {
+     cond_.notify_all();
+@@ -561,7 +578,7 @@ class PosixConditionBase {
+ 
+   static std::optional<std::pair<WaitResult, size_t>> TryComplete(
+       std::span<PosixConditionBase* const> handles, std::span<PosixConditionBase* const> order,
+-      bool wait_all) {
++      bool wait_all, const Waiter& waiter) {
+     size_t locked = 0;
+     const auto unlock = [&] {
+       while (locked > 0) {
+@@ -578,11 +595,12 @@ class PosixConditionBase {
+     size_t first_signaled = std::numeric_limits<size_t>::max();
+     bool condition_met = false;
+     if (wait_all) {
+-      condition_met = std::ranges::all_of(handles, &PosixConditionBase::GetSignaled);
++      condition_met = std::ranges::all_of(
++          handles, [&](const PosixConditionBase* handle) { return handle->IsSignaledFor(waiter); });
+       first_signaled = 0;
+     } else {
+       for (size_t i = 0; i < handles.size(); ++i) {
+-        if (handles[i]->GetSignaled()) {
++        if (handles[i]->IsSignaledFor(waiter)) {
+           first_signaled = i;
+           condition_met = true;
+           break;
+@@ -596,13 +614,13 @@ class PosixConditionBase {
+     size_t first_abandoned = std::numeric_limits<size_t>::max();
+     if (wait_all) {
+       for (size_t i = 0; i < handles.size(); ++i) {
+-        handles[i]->PostExecution();
++        handles[i]->PostExecutionFor(waiter);
+         if (handles[i]->TakeAbandoned() && first_abandoned == std::numeric_limits<size_t>::max()) {
+           first_abandoned = i;
+         }
+       }
+     } else {
+-      handles[first_signaled]->PostExecution();
++      handles[first_signaled]->PostExecutionFor(waiter);
+       if (handles[first_signaled]->TakeAbandoned()) {
+         first_abandoned = first_signaled;
+       }
+@@ -633,9 +651,17 @@ class PosixCondition<Event> : public PosixConditionBase {
+     }
+   }
+ 
++  /**
++   * Sets the event. An auto reset event with a thread already waiting on it hands the signal to
++   * the longest waiting one, as on Windows and the console, instead of leaving it for whichever
++   * thread checks first. Without that a thread that leaves a critical section and enters it again
++   * at once took the signal meant for the thread queued on it, every time: the waiter never ran.
++   */
+   bool Signal() override {
+     auto lock = std::unique_lock<std::mutex>(mutex_);
+-    Raise();
++    if (manual_reset_ || signal_ || !GrantNext()) {
++      Raise();
++    }
+     NotifyWaiters();
+     return true;
+   }
+@@ -690,6 +716,36 @@ class PosixCondition<Event> : public PosixConditionBase {
+       Lower();
+     }
+   }
++  bool IsSignaledFor(const Waiter& waiter) const override {
++    return signal_ || std::ranges::find(granted_, &waiter) != granted_.end();
++  }
++  void PostExecutionFor(const Waiter& waiter) override {
++    if (auto it = std::ranges::find(granted_, &waiter); it != granted_.end()) {
++      granted_.erase(it);
++    } else {
++      PostExecution();
++    }
++  }
++  /** A waiter that leaves without taking its signal (a timeout, an alert) passes it on. */
++  void Unregistered(Waiter& waiter) override {
++    if (auto it = std::ranges::find(granted_, &waiter); it != granted_.end()) {
++      granted_.erase(it);
++      if (!GrantNext()) {
++        Raise();
++      }
++      NotifyWaiters();
++    }
++  }
++  /** Hands the signal to the longest registered waiter that holds none yet; false for none. */
++  bool GrantNext() {
++    for (Waiter* waiter : waiters_) {
++      if (waiter->IsGrantable() && std::ranges::find(granted_, waiter) == granted_.end()) {
++        granted_.push_back(waiter);
++        return true;
++      }
++    }
++    return false;
++  }
+   void Raise() {
+     if (!signal_) {
+       signal_ = true;
+@@ -713,6 +769,8 @@ class PosixCondition<Event> : public PosixConditionBase {
+   }
+   bool signal_;
+   const bool manual_reset_;
++  /** Registered waiters an auto reset event's signal went to, not yet taken. */
++  std::vector<Waiter*> granted_;
+   int poll_read_ = -1;
+   int poll_write_ = -1;
+ };
+diff --git a/tests/unit/base/posix_wait_test.cpp b/tests/unit/base/posix_wait_test.cpp
+index 1f8c63cb..f60b41e7 100644
+--- a/tests/unit/base/posix_wait_test.cpp
++++ b/tests/unit/base/posix_wait_test.cpp
+@@ -281,6 +281,30 @@ REX_TEST_CASE("One release lets exactly one multi waiter through a semaphore",
+   REQUIRE(through.load() == 2);
+ }
+ 
++REX_TEST_CASE("An auto reset event hands its signal to the thread already waiting",
++              "[base][posix_wait]") {
++  // A thread that leaves a critical section sets its event, then may enter again at once and wait
++  // on that event itself. The signal belongs to the thread queued on the section, as on Windows:
++  // when the newcomer could take it first, the queued thread could wait forever.
++  for (const bool newcomer_alertable : {false, true}) {
++    auto event = Event::CreateAutoResetEvent(false);
++    std::atomic<bool> woke{false};
++    std::latch started(1);
++    std::thread queued([&] {
++      started.count_down();
++      woke = rex::platform::Wait(event.get(), true, 5s) == WaitResult::kSuccess;
++    });
++    started.wait();
++    std::this_thread::sleep_for(50ms);  // Let it block.
++    event->Set();
++    REQUIRE(rex::platform::Wait(event.get(), newcomer_alertable, 0ms) == WaitResult::kTimeout);
++    queued.join();
++    REQUIRE(woke.load());
++    // Taken by the queued thread: the event is clear again.
++    REQUIRE(rex::platform::Wait(event.get(), true, 0ms) == WaitResult::kTimeout);
++  }
++}
++
+ REX_TEST_CASE("Many multi waiters lose no wakeup under contention", "[base][posix_wait]") {
+   constexpr int kEvents = 4;
+   constexpr int kWaiters = 8;
