@@ -171,7 +171,8 @@ Needs:
   own clang is 19, too old.
 - CMake 3.25 or newer and Ninja: `winget install Kitware.CMake Ninja-build.Ninja`, or Visual
   Studio's **C++ CMake tools for Windows** component.
-- Git, and Python 3 for the scripts in `tools/`.
+- Git, and Python 3 (`python.exe` on PATH; the Microsoft Store alias does not count) for the SDK's
+  glslang and the scripts in `tools/`.
 - The disc extracted into `assets/` (see above).
 
 From a fresh clone:
