@@ -13,6 +13,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include <rex/apu/audio_system.h>
 #include <rex/logging/log_category.h>
 #include <rex/ppc/hook.h>
 #include <rex/types.h>
@@ -239,7 +240,7 @@ struct FrameStats {
     std::vector<double> sorted;
     auto& counters = ncaabb10::perf::Get();
     uint64_t last_reads = 0, last_bytes = 0, last_read_us = 0, last_sleeps = 0, last_sleep_us = 0,
-             last_gpu_waits = 0;
+             last_gpu_waits = 0, last_underruns = 0;
     while (true) {
       std::this_thread::sleep_for(std::chrono::seconds(5));
       const auto now = Clock::now();
@@ -277,6 +278,17 @@ struct FrameStats {
           sleeps - last_sleeps, (sleep_us - last_sleep_us) / 1e3, gpu_waits - last_gpu_waits);
       last_reads = reads, last_bytes = bytes, last_read_us = read_us, last_sleeps = sleeps,
       last_sleep_us = sleep_us, last_gpu_waits = gpu_waits;
+      // An underrun is a 5.3 ms period in which an open stream had no frame queued: the device
+      // got silence there (a crackle or a gap). Latency is from the game's submit to the device.
+      if (rex::apu::IAudioSystem* audio = counters.audio.load()) {
+        const rex::apu::AudioStats stats = audio->GetStats();
+        REXLOG_INFO(
+            "ncaabb10: perf audio {} underruns, latency {:.1f} ms, {} frames queued in {} "
+            "streams, {} channels out",
+            stats.underruns - last_underruns, stats.latency_us / 1e3, stats.queued_frames,
+            stats.open_streams, audio->GetOutputChannels());
+        last_underruns = stats.underruns;
+      }
       window_start = now;
       window_cpu = cpu;
     }

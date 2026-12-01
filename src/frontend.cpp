@@ -4,6 +4,7 @@
 #include "frontend.h"
 #include "graphics_cards.h"
 #include "ncaabb10_git.h"  // NCAABB10_GIT, written by the build (cmake/git_rev.cmake)
+#include "perf_counters.h"
 
 #include <algorithm>
 #include <array>
@@ -50,6 +51,7 @@
 #include <rex/ui/ui_event.h>
 #include <rex/ui/ui_system.h>
 
+#include <SDL3/SDL_audio.h>
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_stdinc.h>
@@ -2947,6 +2949,32 @@ void ChooseGraphicsCard(rex::SettingsRegistry& settings) {
               chosen ? "chosen in Options" : "the fastest");
 }
 
+// What the sound goes out on, for a report of crackling or of no sound: the game mixes 5.1, which
+// the SDK sends as 5.1 to a device with more than two channels (SDL converts it for one with other
+// than six) and folds to stereo for a stereo or mono one.
+void LogAudioOutput(rex::apu::IAudioSystem& audio) {
+  if (audio.GetSettings().driver.Get() == "none") {
+    REXLOG_INFO("ncaabb10: audio output off (apu.driver = none)");
+    return;
+  }
+  const char* name = SDL_GetAudioDeviceName(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK);
+  const char* driver = SDL_GetCurrentAudioDriver();
+  SDL_AudioSpec spec{};
+  int buffer = 0;
+  if (!SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, &buffer)) {
+    REXLOG_INFO("ncaabb10: audio output: no device ({})", SDL_GetError());
+    return;
+  }
+  // The SDK opened the device before this runs; a failure to open it is its warning just before
+  // ("the audio device did not open"), and it keeps trying.
+  const uint32_t out = audio.GetOutputChannels();
+  REXLOG_INFO("ncaabb10: audio output {} through {}: {} channels at {} Hz{}; the game's 5.1 mix "
+              "goes out {}",
+              name ? name : "(unnamed)", driver ? driver : "?", spec.channels, spec.freq,
+              buffer > 0 ? std::format(", {}-sample buffer", buffer) : std::string(),
+              out >= 6 ? "as 5.1" : "folded to stereo");
+}
+
 }  // namespace
 
 void Configure(rex::SettingsRegistry& settings) {
@@ -3017,10 +3045,14 @@ void InstallUI(rex::app::TitleApp& app) {
   if (app.GetAudio().GetSettings().driver.Get() != "none" && SDL_WasInit(SDL_INIT_AUDIO) == 0) {
     ShowNotice("No sound: the computer's audio system did not start (details in the log).",
                std::chrono::seconds(10));
+  } else {
+    LogAudioOutput(app.GetAudio());
   }
+  ncaabb10::perf::Get().audio = &app.GetAudio();
 }
 
 void UninstallUI() {
+  ncaabb10::perf::Get().audio = nullptr;
   g_pad_watcher.Stop();
   g_input = nullptr;
   g_ui = nullptr;

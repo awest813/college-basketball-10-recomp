@@ -4,9 +4,14 @@
 #include <atomic>
 #include <cstdint>
 
+namespace rex::apu {
+class IAudioSystem;
+}
+
 namespace ncaabb10::perf {
 
 struct Counters {
+  std::atomic<rex::apu::IAudioSystem*> audio{nullptr};  // set by the frontend once it runs
   std::atomic<uint64_t> reads{0};         // NtReadFile / NtReadFileScatter calls
   std::atomic<uint64_t> read_bytes{0};    // bytes those calls returned
   std::atomic<uint64_t> read_micros{0};   // host time spent inside them

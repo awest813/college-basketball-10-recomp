@@ -391,10 +391,10 @@ breakpoint can go on the game's own instructions.
 
 | Variable | Does |
 | --- | --- |
-| `NCAABB10_PERF=1` | Logs fps, frame times, CPU and the busiest threads every 5 s |
+| `NCAABB10_PERF=1` | Logs fps, frame times, CPU, the busiest threads and audio underruns every 5 s |
 | `NCAABB10_PROFILE=1` or `callers` | Windows: a sampling profile of guest functions every 10 s (see Performance) |
 | `NCAABB10_TRACE_PHYS=1` | Logs every physical memory allocation and free |
-| `NCAABB10_AUDIO_DUMP=<file.wav>` | Records the 6-channel mix sent to the audio driver |
+| `NCAABB10_AUDIO_DUMP=<file.wav>` | Records the game's 5.1 mix as it submits it, before the SDK's mix |
 | `NCAABB10_GPU_WAIT_SPIN=1` | The game's GPU wait spins, as the SDK does, instead of sleeping |
 | `NCAABB10_INPUT_FILE=<file>` | Follows the file for test input (see Automated testing) |
 | `NCAABB10_TEST_ISO=<iso>` | Starts the disc image setup on that file |
@@ -457,9 +457,18 @@ override them) matter as well:
 Measuring: `NCAABB10_PERF=1` logs fps, frame times, CPU and the busiest threads every 5 s; `NCAABB10_PROFILE=1` (Windows only) adds a sampling profile of guest functions every 10 s (it
 costs fps while on), and `NCAABB10_PROFILE=callers` also names the game or SDK function behind
 time spent in the C runtime, the OS or the GPU driver; `tools/perf_run.ps1 -Out <folder>` runs a
-game and prints in-game fps and GPU use. `NCAABB10_AUDIO_DUMP=<file.wav>` records the game's
-6-channel mix as it goes to the audio driver, and `python -I tools/audio_check.py <file.wav>`
-summarizes it (levels per half second, silences, clipping and discontinuities).
+game and prints in-game fps and GPU use.
+
+Audio: every log names the output device at start ("audio output Speakers (...) through wasapi: 2
+channels at 48000 Hz, 480-sample buffer; the game's 5.1 mix goes out folded to stereo"). The game
+always mixes 5.1; the SDK sends it as 5.1 to a device with more than two channels and folds it to
+stereo otherwise (center and surrounds at -3 dB, the LFE left out, scaled by 0.586 so that nothing
+clips). With `NCAABB10_PERF=1` a "perf audio" line every 5 s gives the underruns (5.3 ms periods
+the device got silence because the game was late: a crackle or a gap), the latency from the game's
+submit to the device and the queue depth. `NCAABB10_AUDIO_DUMP=<file.wav>` records the game's 5.1
+mix as it submits it, and `python -I tools/audio_check.py <file.wav> [start_s [end_s]]` summarizes
+it: levels per channel and samples held at a ceiling, the stereo fold and how much `apu.gain` it
+leaves before clipping, dropouts (silent frames inside a sound) and a 10 s timeline.
 
 Where the time goes in game (4 runs, A750): live play averages 58-60 fps and the busiest host
 thread is the GPU command processor, at 0.4-0.6 of a core on average and close to a full core in
@@ -507,12 +516,13 @@ arguments. It builds the Vulkan pieces with `tools/build_vulkan_deps.sh` and the
   Windows folder); building under `/mnt/c` is much slower. The game build takes about 3.5 minutes
   with 16 jobs; it regenerates the recompiled code first, so it needs `assets/default.xex`.
 
-Run it like the Windows build: `ncaabb10 --title.game_root=<assets>`. Checked under WSL2: boots
-through the intros to the title screen and into the first-run profile screens with a controller
-(the input feed works the same way), and renders the same as on Windows. WSL has only Mesa's CPU
-Vulkan driver (llvmpipe), so it runs at about 30-40 fps there on 8 cores, and this WSL setup had no
-sound server, so it ran silent (SDL3 is built with PipeWire, PulseAudio and ALSA). Not yet tried on
-a Linux machine with a real GPU.
+Run it like the Windows build: `ncaabb10 --title.game_root=<assets>`. Checked under WSL2 on
+2026-11-24: boots through the intros to the title screen and into the first-run profile screens
+with a controller (the input feed works the same way), and renders the same as on Windows. WSL has
+only Mesa's CPU Vulkan driver (llvmpipe), so it runs at about 30-40 fps there on 8 cores. Since
+then it stops at the first "LOADING..." screen under WSL (2026-12-01, GAPS item 31), with or
+without sound. WSLg's PulseAudio server now gives it sound output (5.1, "RDP Sink"; SDL3 is built
+with PipeWire, PulseAudio and ALSA). Not yet tried on a Linux machine with a real GPU.
 
 ## Automated testing
 

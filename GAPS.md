@@ -65,7 +65,7 @@ Worked on 2026-11-25. Each item says what is done and what is still open.
    - It was tested only under WSL2: llvmpipe at 30-40 fps, with no sound server.
    - Never tried there:
      - a real GPU or a desktop session
-     - audio
+     - audio on a desktop sound server (WSLg's PulseAudio opens at 5.1, item 31)
      - a window manager's fullscreen
      - the file picker (the ISO setup was tested through `NCAABB10_TEST_ISO`)
      - holding Shift at startup, which WSL can't send
@@ -121,10 +121,11 @@ Worked on 2026-11-25. Each item says what is done and what is still open.
 11. **Long runs: two hours, two games (2026-11-30, item 29).** No season simulation was run.
     Memory grew 69 MB over the first game and 34 MB over the second, flat between them; whether
     that keeps growing over more games is open.
-12. **Audio was checked only by measurement.**
-    - The record shows levels and dropouts from `NCAABB10_AUDIO_DUMP` and
-      `tools/audio_check.py`, and no listening check.
-    - The 6-channel to stereo mix, commentary sync and the fight songs weren't confirmed by ear.
+12. **Audio was checked only by measurement (item 31).**
+    - Measured: levels, the stereo fold's headroom, dropouts and underruns, and the latency.
+    - Not confirmed by ear: the 5.1 to stereo fold, commentary sync and the fight songs, and
+      whether the commentary is as loud against the rest as on a console (it reaches the game's
+      own -1 dBFS ceiling; see item 31).
 
 ## 4. Polish and code
 
@@ -503,3 +504,48 @@ Worked on 2026-11-25; items 13-16 are done.
       warnings, and four LNK4255 for duplicate object names in FFmpeg and rexgpu-xenos-base)
       are upstream and Debug-only. The Linux build folder also holds `libTracyClient.so`, which
       nothing in a Release build loads; there is no Linux package script to leave it out of.
+31. **Audio audit (2026-12-01).**
+    - **Added:**
+      - Every log names the output device at start: its name, the SDL driver, channels, rate,
+        buffer, and whether the game's 5.1 mix goes out as 5.1 or folded to stereo. Nothing in
+        the log said this before, so a report of crackling or of no sound could not be read.
+      - `NCAABB10_PERF=1` adds a "perf audio" line every 5 s: underruns, latency from the
+        game's submit to the device, queue depth, channels out.
+      - `tools/audio_check.py` rewritten. The old one looked at three channels and counted
+        sample-to-sample jumps over 0.5, which in this capture were all loud speech, not clicks.
+        It now gives all six channels, samples held at a ceiling, the stereo fold with the
+        `apu.gain` headroom left, dropouts (silent frames inside a sound), a 10 s timeline and an
+        optional time range; 14 s for a 3.5-minute capture.
+    - **Measured (Windows, Realtek speakers through WASAPI, stereo, a boot into a Play Now game):**
+      - Underruns: 94 at boot, before the game's first frame, then 0 through boot, menus, the
+        30 fps cutscenes and a 157 ms frame hitch. The same on Linux under WSLg.
+      - Latency from submit to device 42.5 ms, steady: the queue sits at its limit of 8 frames
+        (`apu.max_queued_frames`), plus the device's 480-sample (10 ms) buffer. Left as is: the
+        picture has its own two to three frames of latency, so sound trails it by tens of
+        milliseconds at most.
+      - In game the front channels average -19 dBFS and the commentary channel -15. The stereo
+        fold peaks at -2.0 dBFS with nothing clipped, so `apu.gain` up to 1.27 is safe there
+        (Options warns above 100%).
+      - The commentary channel sits on a hard ceiling at exactly 0.891251 (-1 dBFS) for 506 ms
+        of 113 s; no other channel reaches it (they peak at 0.86-0.88). The XMA decoder's
+        conversion is standard (scale by 32767, saturating), so this is the game's own output
+        clamp. Whether the commentary runs as hot on a console is open (item 12).
+      - No dropouts in the capture.
+      - The SDK tells the game "analog surround" for a stereo device and "Dolby Digital" for a
+        5.1 one; the game mixes 5.1 either way.
+    - **Found, not fixed: Linux stops at the first loading screen under WSL.** With the 11 patches
+      and today's code, `build_linux.sh` builds with 0 warnings and the game starts with 0
+      errors, but stays on the "LOADING..." screen (screenshots at 12, 30 and 55 s), silent, and
+      reads nothing after its first 5 s. On 2026-11-24 it reached the title. Audio is not the
+      cause: it stops the same way with `--apu.driver=none` and with no device at all, and
+      Windows boots with `--apu.driver=none`. Under gdb:
+      - The main thread runs its frame loop (`sub_827A91A8`, a full core) drawing the loading
+        screen. The guest tick count advances normally.
+      - A loader thread (`XThreadF31FD6C0`) waits with no timeout to enter the critical section
+        at guest `0x831FC6C8`, which the main loop also uses (`r26`). The section is held once,
+        with one waiter, by the thread object `0x30020010`, unchanged over 2 s. Every other game
+        thread, the file system ones included, waits for work, and the XMA decoder has none.
+      - On Windows the matching thread creates an XMP listener (`mask 0x20`) and continues 6.0 s
+        later, creating `HDDCache` and the movie threads; on Linux it never continues.
+      - Next: name the owner of `0x831FC6C8` (likely the main thread, holding it through the
+        loop), then bisect the patches and port changes since 2026-11-24 on Linux.
