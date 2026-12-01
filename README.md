@@ -135,9 +135,11 @@ leave a settings screen. Everything goes under the build's `user/` folder:
 `user/B13EBABEBABEBABE/454108C3/00000001/` holds one folder per save (`USERPROFILE_0 <date>`,
 `ROSTERS_0 ..`, `DYNASTY_0 ..`), with the headers the save lists show in `Headers/`. Saves belong
 to the profile's ID, not its name, so renaming the player keeps them. Checked: saving, overwriting,
-loading and deleting the profile, a roster set and a Dynasty; the profile autosave; and loading a
-Dynasty back to the same week. Online menus (Xbox Live, Dynamic Update Hub, ESPN on demand) say
-you must be signed in to Xbox Live, as the console does offline.
+loading and deleting the profile, a roster set and a Dynasty; the profile autosave; loading a
+Dynasty back to the same week; and a Dynasty simulated through a whole season, its postseason and
+offseason into the next year, saved and loaded back (GAPS item 33). Online menus (Xbox Live,
+Dynamic Update Hub, ESPN on demand) say you must be signed in to Xbox Live, as the console does
+offline.
 
 ### Updating to a newer version
 
@@ -570,6 +572,16 @@ hold and release one, and `axis:<LX|LY|RX|RY|LT|RT>:<value>` sets a stick or tri
 sees as player 2, and `unplug:<0|1>` pulls one out; its next step plugs it back in. The log
 records the vibration the game sends to each (`test controller 0 rumble low .. high ..`).
 `text:<text>` types into the focused text field (Options' player name).
+
+`-Keep` leaves the game running after the steps, and `-Attach` (with the same `-OutDir`) runs more
+steps against that running game, so a long menu walk such as a Dynasty season can go one screen
+at a time:
+
+```powershell
+& tools\drive.ps1 -Exe out\build\win-amd64-patched\Release\ncaabb10.exe -OutDir out\shots -Keep `
+  -GameArgs "--title.game_root=`"$PWD\assets`"" -Steps "wait:6","ui:RETURN","wait:45","shot:title"
+& tools\drive.ps1 -Attach -OutDir out\shots -Steps "pad:START","wait:8","shot:next"
+```
 
 Steps also include `ui:<KEY>[+ALT]`, which pushes the key through the window's own event queue so
 it reaches the launcher and the F1/F11/Alt+Enter binds, `winsize:<name>`, and

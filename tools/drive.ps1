@@ -2,8 +2,11 @@
 # Keys go through the game's NCAABB10_INPUT_FILE feed (never the desktop); screenshots use
 # PrintWindow, so other windows on the desktop are neither touched nor captured.
 #   -Steps "wait:40","shot:title","key:RETURN","wait:5","shot:after","watch:60:5:game"
+# -Attach runs the steps against a game an earlier -Keep run left open (same -OutDir), so a long
+# menu walk can go one screen at a time.
 # Keys are System.Windows.Forms.Keys names (RETURN, ESCAPE, UP, DOWN, LEFT, RIGHT, SPACE, A..Z).
-param([string]$Exe, [string]$GameArgs, [string[]]$Steps, [string]$OutDir, [switch]$Keep)
+param([string]$Exe, [string]$GameArgs, [string[]]$Steps, [string]$OutDir, [switch]$Keep,
+      [switch]$Attach)
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @"
 using System; using System.Runtime.InteropServices;
@@ -15,18 +18,26 @@ public static class W {
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint f);
 }
 "@
-if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { "no game at $Exe (build it first, or pass -Exe)"; return }
-$Exe = (Resolve-Path -LiteralPath $Exe).Path
 # Full paths: the game starts in its own folder, and .NET file calls do not follow Set-Location.
 $OutDir = (New-Item -ItemType Directory -Force $OutDir).FullName
-$feed = Join-Path $OutDir 'input.txt'; Set-Content -Path $feed -Value '' -NoNewline
-$env:NCAABB10_INPUT_FILE = $feed
-$env:SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS = '1'  # The test controller works without window focus.
-$startArgs = @{ FilePath = $Exe; WorkingDirectory = (Split-Path $Exe); PassThru = $true }
-if ($GameArgs) { $startArgs.ArgumentList = $GameArgs }  # Start-Process rejects an empty list.
-$p = Start-Process @startArgs
-# The game has its copy of the environment now: do not leave these set in the caller's shell.
-Remove-Item Env:NCAABB10_INPUT_FILE, Env:SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS -ErrorAction SilentlyContinue
+$feed = Join-Path $OutDir 'input.txt'
+if ($Attach) {
+  $p = Get-Process ncaabb10 -ErrorAction SilentlyContinue | Select-Object -First 1
+  if (-not $p) { "no running game to attach to"; return }
+  if (-not (Test-Path -LiteralPath $feed)) { "no input feed at $feed (use the -OutDir of the -Keep run)"; return }
+  $Keep = $true
+} else {
+  if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { "no game at $Exe (build it first, or pass -Exe)"; return }
+  $Exe = (Resolve-Path -LiteralPath $Exe).Path
+  Set-Content -Path $feed -Value '' -NoNewline
+  $env:NCAABB10_INPUT_FILE = $feed
+  $env:SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS = '1'  # The test controller works without window focus.
+  $startArgs = @{ FilePath = $Exe; WorkingDirectory = (Split-Path $Exe); PassThru = $true }
+  if ($GameArgs) { $startArgs.ArgumentList = $GameArgs }  # Start-Process rejects an empty list.
+  $p = Start-Process @startArgs
+  # The game has its copy of the environment now: do not leave these set in the caller's shell.
+  Remove-Item Env:NCAABB10_INPUT_FILE, Env:SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS -ErrorAction SilentlyContinue
+}
 function Hwnd { $p.Refresh(); $p.MainWindowHandle }
 function Shot($name) {
   $h = Hwnd; $r = New-Object RECT; [W]::GetClientRect($h, [ref]$r) | Out-Null

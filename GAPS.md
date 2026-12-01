@@ -109,18 +109,18 @@ Worked on 2026-11-25. Each item says what is done and what is still open.
 
 10. **Most modes were never played through.** Checked:
     - Play Now: a full game.
-    - Dynasty: save, load to the same week, and quit.
+    - Dynasty: a whole simulated season into the next one, saved and loaded back (item 33).
     - Profile, roster saves, the online menus' offline message, and player 2 in a full game.
 
     Not checked:
-    - simulating or playing a Dynasty season through to the postseason
+    - playing (not simulating) Dynasty games, recruiting by hand, and a second season's postseason
     - tournament modes
     - create-a-player (`createplayercache1.big`)
     - practice and the tutorials
     - the attract and tutorial movies (`data/gfx/movies/*.vp6`); the boot logo movies play
-11. **Long runs: two hours, two games (2026-11-30, item 29).** No season simulation was run.
-    Memory grew 69 MB over the first game and 34 MB over the second, flat between them; whether
-    that keeps growing over more games is open.
+11. **Long runs: two hours, two games (2026-11-30, item 29).** Memory grew 69 MB over the first
+    game and 34 MB over the second, flat between them; whether that keeps growing over more games
+    is open. A simulated Dynasty season (item 33) took the game from 707 MB to 739 MB.
 12. **Audio was checked only by measurement (item 31).**
     - Measured: levels, the stereo fold's headroom, dropouts and underruns, and the latency.
     - Not confirmed by ear: the 5.1 to stereo fold, commentary sync and the fight songs, and
@@ -585,3 +585,43 @@ Worked on 2026-11-25; items 13-16 are done.
       - Linux (WSL, llvmpipe, 1280x720 at 1:1): builds with 0 warnings and reaches the title.
     - **Open:** a real 4K display (a 3x upscale, where CAS is past its design range) and how the
       sharpening looks to players over a full game.
+33. **Dynasty audit (2026-12-01).** Windows, Direct3D 12, Release, the virtual controller.
+    - **Checked, all working, no errors or new warnings in the log:**
+      - Loading the saved Dynasty (North Carolina, 2009-10, week 1) from Game Modes > Load.
+      - The hub, the Dynasty menu, the calendar, Today's Games, the ESPN.com stories.
+      - Simulating the whole 2009-10 season from the calendar, a month at a time:
+        - the in-season prompts (recruiting ending, the end of the season period, the contract
+          extension);
+        - the conference tournament and the CBS Selection Show (65 teams, seeds, bids, the tip
+          sheet);
+        - the NCAA Tournament through the final;
+        - the offseason calendar to its end, Start New Year, and the 2010-11 preseason (Maui
+          invitation, ESPNU preview, roster aged a year, new schedule).
+      - Saving to a new slot through the game's own name keyboard, the autosave, and a cold start
+        that loads the 2010-11 save back to week 1 with its schedule.
+      - Memory 707 MB to 739 MB over the season (item 11).
+    - **How long it takes:** the regular season simulates in about 3.5 minutes of calendar sims,
+      postseason and offseason about 2 more. The game sims at its own pace: 0.8 cores busy against
+      0.68 idle, so it is not waiting on the CPU and a faster PC will not shorten it.
+    - **The game's own behavior, not the port's:**
+      - The calendar pages ahead only one month past today (LT/RT). Moving the cursor past the
+        last row turns the page, which also reaches a sixth week (31 January 2010) the five-row
+        grid cannot show.
+      - Crossing into the offseason and into the new year deletes the old season's mail, box
+        scores and tournament results, after a prompt.
+      - Each save, the autosave too, gets a new folder (`DYNASTY_0 <UTC time>`) and the old one is
+        removed.
+    - **Open:**
+      - A "LOADING" box under the bottom ticker stays on every menu screen, and on the
+        shootaround loading screen while the game already waits for START. It was there on
+        2026-11-23 too, so nothing recent caused it. With kernel, filesystem and XAM logging at
+        debug or trace there is no failing or pending call behind it. The game looks for
+        `cache:\preloadfe1.big` and `cache:\patchdata1.big` on the utility drive and starts a
+        `FileCopier` thread, but nothing is ever copied there, so a background install to the
+        utility drive that never runs is one lead. The online ticker ("sign in to the EA
+        servers ...") is the other. Not compared against a console.
+      - The load list's heading read "MY DYNASTY" with one Dynasty save and "NCAA BASKETBALL 10
+        PROFILE" with two. The save headers hold the right names, and the text is not in the save
+        data. Cosmetic; the cause is not found.
+      - The first ESPN.com story after the first load showed a black picture; later stories and a
+        second session's first story had theirs.
