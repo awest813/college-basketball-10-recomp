@@ -6,7 +6,9 @@
 # loader built here only satisfies find_package(Vulkan); the game loads the system libvulkan.so.1.
 set -euo pipefail
 deps="$(cd "$(dirname "$0")/../../vulkan-deps" && pwd)"
-build="${VULKAN_DEPS_BUILD:-$HOME/.cache/ncaabb10/vulkan-deps-build}"
+# One build folder for each deps folder: CMake refuses a build folder made for another source
+# path, so a second checkout, or one moved elsewhere, failed here.
+build="${VULKAN_DEPS_BUILD:-$HOME/.cache/ncaabb10/vulkan-deps-build/$(printf '%s' "$deps" | sha1sum | cut -c1-12)}"
 prefix="$deps/prefix-linux"
 cmake -S "$deps/Vulkan-Headers" -B "$build/headers" -G Ninja -DCMAKE_INSTALL_PREFIX="$prefix"
 cmake --build "$build/headers" --target install
