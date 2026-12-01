@@ -36,8 +36,24 @@ cmake --preset linux-amd64 -DREXGLUE_BUILD_TESTS=OFF \
   "-DCMAKE_CONFIGURATION_TYPES=Debug;Release;RelWithDebInfo" -DCMAKE_DEFAULT_BUILD_TYPE=Release -DCMAKE_DEFAULT_CONFIGS=Release \
   -DCMAKE_C_COMPILER="$cc" -DCMAKE_CXX_COMPILER="$cxx" -DCMAKE_LINKER_TYPE=LLD \
   -DCMAKE_PREFIX_PATH="$VULKAN_SDK"
+# The configurations install side by side but share one set of headers, the last install's. Each
+# install leaves a stamp of the SDK source it was built from (the commit and a hash of the changes
+# on it), so build_linux.sh can refuse a configuration built from older source than the headers:
+# after an SDK change, rebuilding Release alone left a Debug build that no longer matched them.
+install=out/install/linux-amd64
+srcid=out/ncaabb10-sdk-source.stamp
+rm -f "$srcid"
+if head="$(git rev-parse HEAD 2>/dev/null)" &&
+   changes="$(git diff --no-color --no-ext-diff --binary HEAD | git hash-object --stdin)"; then
+  printf '%s\n%s\n' "$head" "$changes" > "$srcid"
+fi
+mkdir -p "$install"
 for config in "${configs[@]}"; do
+  # The headers change as the install starts; the configuration's stamp only once it is done.
+  if [ -f "$srcid" ]; then cp "$srcid" "$install/ncaabb10-sdk-headers.stamp"
+  else rm -f "$install/ncaabb10-sdk-headers.stamp"; fi
   echo "Building the SDK, $config"
   cmake --build out/build/linux-amd64 --config "$config" --target install --parallel "$jobs"
+  if [ -f "$srcid" ]; then cp "$srcid" "$install/ncaabb10-sdk-$config.stamp"; fi
 done
 echo "SDK installed to $sdk/out/install/linux-amd64 (${configs[*]})"

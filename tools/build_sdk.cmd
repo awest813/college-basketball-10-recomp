@@ -47,9 +47,21 @@ cmake --preset win-amd64 -DREXGLUE_BUILD_TESTS=OFF ^
   "-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG -g -gcodeview" "-DCMAKE_CXX_FLAGS_RELEASE=-O3 -DNDEBUG -g -gcodeview" ^
   "-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=-Xlinker /DEBUG -Xlinker /OPT:REF -Xlinker /OPT:ICF" ^
   "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-Xlinker /DEBUG -Xlinker /OPT:REF -Xlinker /OPT:ICF" || exit /b 1
+rem The configurations install side by side but share one set of headers, the last install's. Each
+rem install leaves a stamp of the SDK source it was built from (the commit and a hash of the changes
+rem on it), so build_win.cmd can refuse a configuration built from older source than the headers:
+rem after an SDK change, rebuilding Release alone left a Debug build that no longer matched them.
+set "INSTALL=out\install\win-amd64"
+set "SRCID=out\ncaabb10-sdk-source.stamp"
+del "%SRCID%" 2>nul
+(git rev-parse HEAD && git diff --no-color --no-ext-diff --binary HEAD | git hash-object --stdin) > "%SRCID%" 2>nul || del "%SRCID%" 2>nul
+if not exist "%INSTALL%" mkdir "%INSTALL%"
 for %%c in (%CONFIGS%) do (
+  rem The headers change as the install starts; the configuration's stamp only once it is done.
+  if exist "%SRCID%" (copy /y "%SRCID%" "%INSTALL%\ncaabb10-sdk-headers.stamp" >nul) else del "%INSTALL%\ncaabb10-sdk-headers.stamp" 2>nul
   echo Building the SDK, %%c
   cmake --build out\build\win-amd64 --config %%c --target install --parallel %JOBS% || exit /b 1
+  if exist "%SRCID%" copy /y "%SRCID%" "%INSTALL%\ncaabb10-sdk-%%c.stamp" >nul
 )
 rem The SDK installs PDBs only for Debug and RelWithDebInfo. Install the Release ones too: the
 rem game's build copies a PDB found beside an SDK DLL next to its own copy, where debuggers and

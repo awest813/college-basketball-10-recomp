@@ -47,6 +47,15 @@ if [ ! -f "$sdkdir/lib/cmake/rexglue/rexglueTargets-$cfg.cmake" ]; then
   echo "the SDK in $sdkdir has no $config build: run tools/build_sdk.sh 0 $config first" >&2
   exit 1
 fi
+# tools/build_sdk.sh stamps each configuration with the SDK source it was built from. All of them
+# share the headers of the last install, so one built from older source would not match them.
+case "$config" in release) sdkcfg=Release ;; debug) sdkcfg=Debug ;; *) sdkcfg=RelWithDebInfo ;; esac
+if [ -f "$sdkdir/ncaabb10-sdk-headers.stamp" ] &&
+   ! cmp -s "$sdkdir/ncaabb10-sdk-headers.stamp" "$sdkdir/ncaabb10-sdk-$sdkcfg.stamp"; then
+  echo "the SDK's $sdkcfg build is from older SDK source than its headers, which a later" >&2
+  echo "tools/build_sdk.sh of another configuration installed: run tools/build_sdk.sh 0 $config" >&2
+  exit 1
+fi
 
 tools/check_tools.sh
 cc=clang; cxx=clang++

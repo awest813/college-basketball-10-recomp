@@ -38,7 +38,12 @@ try {
     Copy-Item -Destination $stage
   Copy-Item "$d\README.md" $stage
   Copy-Item "$d\LICENSE" "$stage\LICENSE.txt"
-  & python -I "$d\tools\notices.py" $Sdk "$stage\THIRD_PARTY_NOTICES.txt"
+  # A real python.exe, as tools\check_tools.cmd picks: the Microsoft Store's python.exe alias in
+  # WindowsApps opens the Store instead of running anything.
+  $python = Get-Command python.exe -All -CommandType Application -ErrorAction SilentlyContinue |
+    Where-Object { $_.Source -notlike "*\WindowsApps\*" } | Select-Object -First 1
+  if (-not $python) { throw "python.exe was not found (the Microsoft Store alias does not count); install Python 3" }
+  & $python.Source -I "$d\tools\notices.py" $Sdk "$stage\THIRD_PARTY_NOTICES.txt"
   if ($LASTEXITCODE -ne 0) { throw "tools/notices.py failed" }
   if (Test-Path $Out) { Remove-Item $Out -Confirm:$false }
   Compress-Archive -Path "$stage\*" -DestinationPath $Out

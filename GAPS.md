@@ -474,3 +474,32 @@ Worked on 2026-11-25; items 13-16 are done.
         pipeline caches filling, or a leak); a three-game run would tell.
       - The first hour of the run shared the CPU with the two from-scratch builds; its frame
         times are not a clean measurement.
+30. **Game build audit (2026-12-01).**
+    - **Found and fixed:**
+      - The SDK's configurations install side by side but share one set of headers, the last
+        install's. After an SDK change, `build_sdk.cmd` rebuilt Release only, and the Debug
+        build left from before still passed `build_win.cmd`'s check. Here the Debug libraries
+        were from 2026-11-25 and the headers from 2026-11-30: the Debug game built and linked
+        with no warning, then crashed 0.2 s after start (an access violation, before the
+        launcher). `build_sdk.cmd` and `build_sdk.sh` now stamp each configuration with the SDK
+        source it was built from (the commit and a hash of the uncommitted changes), and
+        `build_win.cmd` and `build_linux.sh` refuse a configuration whose stamp differs from the
+        headers' and say which to rebuild. An SDK installed before the stamps has none and is
+        not checked.
+      - A running game holds its exe open, so the build ran to the end and failed at the link
+        with a linker error that did not say why. `build_win.cmd` now checks first and says to
+        close the game.
+      - `tools/package.ps1` ran `python` from PATH, which may be the Microsoft Store alias; it
+        now picks a real `python.exe` as `check_tools.cmd` does.
+    - **Checked:**
+      - Windows: a no-op Release build takes 9 s (configure, codegen's up-to-date check and
+        the git stamp). The stale Debug SDK was refused; rebuilt, the Debug game booted into
+        the game with 0 errors over 90 s. A build with the game running was refused before
+        anything ran, and the probe leaves the exe's timestamp alone. The packed zip unpacked
+        elsewhere started with 0 errors and opened the launcher.
+      - Linux (WSL): no stamps, matching stamps, a faked mismatch (refused) and restored, with
+        0 warnings.
+    - **Not changed:** the Debug SDK build's own warnings (glslang's CMake deprecation and dev
+      warnings, and four LNK4255 for duplicate object names in FFmpeg and rexgpu-xenos-base)
+      are upstream and Debug-only. The Linux build folder also holds `libTracyClient.so`, which
+      nothing in a Release build loads; there is no Linux package script to leave it out of.

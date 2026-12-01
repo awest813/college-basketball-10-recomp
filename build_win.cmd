@@ -50,6 +50,26 @@ if not exist "%SDKDIR%\lib\cmake\rexglue\rexglueTargets-%CFG%.cmake" (
   echo The SDK in %SDKDIR% has no %CFG% build. Run tools\build_sdk.cmd 0 %CONFIG% first.
   exit /b 1
 )
+rem tools\build_sdk.cmd stamps each configuration with the SDK source it was built from. All of them
+rem share the headers of the last install, so one built from older source would not match them.
+if exist "%SDKDIR%\ncaabb10-sdk-headers.stamp" (
+  fc /b "%SDKDIR%\ncaabb10-sdk-headers.stamp" "%SDKDIR%\ncaabb10-sdk-%CFG%.stamp" >nul 2>nul || (
+    echo The SDK's %CFG% build is from older SDK source than its headers, which a later
+    echo tools\build_sdk.cmd of another configuration installed. Run tools\build_sdk.cmd 0 %CONFIG%
+    echo to bring it up to date.
+    exit /b 1
+  )
+)
+
+rem A running game holds its exe open, and the link at the end of the build then fails with a
+rem linker error that does not say why. Opening the exe to append nothing fails the same way.
+set "EXE=out\build\%PRESET%\%CFG%\ncaabb10.exe"
+if exist "%EXE%" (
+  (type nul >>"%EXE%") 2>nul || (
+    echo %EXE% is in use: close the game, then build again.
+    exit /b 1
+  )
+)
 
 call "%~dp0tools\vcvars.cmd" || exit /b 1
 call "%~dp0tools\check_tools.cmd" || exit /b 1

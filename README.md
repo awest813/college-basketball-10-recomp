@@ -189,8 +189,9 @@ and builds it, which took about 20 minutes from an empty folder here. `build_win
 
 Each script stops early with a message that says what to do: when a tool is missing
 (`tools\check_tools.cmd`, which also finds LLVM in its default folder when it is not on PATH), when
-`assets\default.xex` or the SDK is missing, or when the SDK has no build of the configuration
-asked for. The presets make clang target `x86_64-pc-windows-msvc` and link with `link.exe`,
+`assets\default.xex` or the SDK is missing, when the SDK has no build of the configuration asked
+for or only one from older SDK source (see Patched SDK below), and when the game is still running
+from the folder the build writes to (Windows cannot replace a running exe). The presets make clang target `x86_64-pc-windows-msvc` and link with `link.exe`,
 because the SDK binaries use the MSVC ABI. `tools\vcvars.cmd` finds Visual Studio with vswhere.
 The build uses every processor unless the second argument says otherwise
 (`build_win.cmd release 8`).
@@ -291,7 +292,10 @@ It skips any step that is already done, so after a failure fix the cause and run
    (`tools\build_sdk.cmd`). Release is the default.
 
 After a change to the SDK source or to a patch, `tools\build_sdk.cmd` alone rebuilds it. Any of
-Release, Debug and RelWithDebInfo can be installed side by side.
+Release, Debug and RelWithDebInfo can be installed side by side. They share one set of headers,
+the last install's, so after an SDK change rebuild each configuration you build the game in:
+`build_win.cmd` refuses one built from older SDK source than the headers and says which to rebuild
+(`tools\build_sdk.cmd` stamps each configuration with the SDK commit and its uncommitted changes).
 
 Upstream's development branch (nightly `44b7fdc5`, 2026-11-22, 66 commits after 0.11.0) was
 tried with these patches and dropped. Its critical section handoff (`1a8d4199`, `ccc231e9`) leaves
