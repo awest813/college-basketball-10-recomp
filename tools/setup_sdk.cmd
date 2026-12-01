@@ -24,9 +24,7 @@ echo Cloning the ReXGlue SDK v0.11.0 into %SDK%
 git clone --branch v0.11.0 --recurse-submodules https://github.com/rexglue/rexglue-sdk.git "%SDK%" || exit /b 1
 :have_sdk
 git -C "%SDK%" submodule update --init --recursive || exit /b 1
-for %%p in ("%HERE%..\patches\rexglue-sdk-0.11.0-*.patch") do (
-  call :patch "%%~fp" || exit /b 1
-)
+call :patches || exit /b 1
 
 if defined VULKAN_SDK goto build_sdk
 if exist "%DEPS%\prefix\include\vulkan\vulkan.h" if exist "%DEPS%\prefix\include\vma\vk_mem_alloc.h" if exist "%DEPS%\prefix\lib\vulkan-1.lib" goto build_sdk
@@ -39,18 +37,64 @@ call "%HERE%build_vulkan_deps.cmd" || exit /b 1
 call "%HERE%build_sdk.cmd" %*
 exit /b %ERRORLEVEL%
 
-rem :patch <file>  applies one patch to the SDK, or says it is applied already.
-:patch
-git -C "%SDK%" apply --check --reverse "%~1" >nul 2>nul && (
-  echo Applied already: %~nx1
+rem :patches  applies patches\*.patch to the SDK, or says they are in already. Their combined
+rem result is built from v0.11.0 in a scratch index and compared with the SDK source as a whole:
+rem patches that change the same lines cannot be checked one by one (a second run failed on a
+rem patch whose lines a later one had changed again). The tree applied is kept in .git, so an
+rem update that adds or changes patches can start again from v0.11.0 without losing anything.
+:patches
+set "GITDIR="
+for /f "delims=" %%g in ('git -C "%SDK%" rev-parse --absolute-git-dir') do set "GITDIR=%%g"
+if not defined GITDIR exit /b 1
+set "GITDIR=%GITDIR:/=\%"
+set "NCAABB10_INDEX=%GITDIR%\ncaabb10-index"
+set "STAMP=%GITDIR%\ncaabb10-patched"
+if exist "%NCAABB10_INDEX%" del "%NCAABB10_INDEX%"
+set "GIT_INDEX_FILE=%NCAABB10_INDEX%"
+git -C "%SDK%" read-tree v0.11.0 || goto patches_failed
+for %%p in ("%HERE%..\patches\rexglue-sdk-0.11.0-*.patch") do (
+  git -C "%SDK%" apply --cached "%%~fp" || (
+    echo %%~nxp does not apply to v0.11.0.
+    goto patches_failed
+  )
+)
+set "WANT="
+for /f %%t in ('git -C "%SDK%" write-tree') do set "WANT=%%t"
+set "GIT_INDEX_FILE="
+del "%NCAABB10_INDEX%"
+if not defined WANT exit /b 1
+git -C "%SDK%" diff --quiet %WANT% -- 2>nul && (
+  echo The SDK patches are applied already.
+  > "%STAMP%" echo %WANT%
   exit /b 0
 )
-git -C "%SDK%" apply "%~1" || (
-  echo %~nx1 does not apply. %SDK% should be a clean v0.11.0 checkout.
-  exit /b 1
+git -C "%SDK%" diff --quiet v0.11.0 -- 2>nul && goto patches_apply
+set "OLD="
+if exist "%STAMP%" set /p OLD=<"%STAMP%"
+if not defined OLD goto patches_foreign
+git -C "%SDK%" diff --quiet %OLD% -- 2>nul || goto patches_foreign
+echo Replacing the SDK patches an earlier run applied with the current ones.
+git -C "%SDK%" checkout v0.11.0 -- . || exit /b 1
+:patches_apply
+for %%p in ("%HERE%..\patches\rexglue-sdk-0.11.0-*.patch") do (
+  git -C "%SDK%" apply "%%~fp" || (
+    echo %%~nxp does not apply.
+    exit /b 1
+  )
+  echo Applied: %%~nxp
 )
-echo Applied: %~nx1
+> "%STAMP%" echo %WANT%
 exit /b 0
+:patches_foreign
+echo The SDK source in %SDK% is neither v0.11.0 nor v0.11.0 with the patches this script
+echo applied ^(an older set of them, or changes of your own^). To start over from v0.11.0, which
+echo drops those changes: git -C "%SDK%" checkout v0.11.0 -- .
+echo Then run this again.
+exit /b 1
+:patches_failed
+set "GIT_INDEX_FILE="
+if exist "%NCAABB10_INDEX%" del "%NCAABB10_INDEX%"
+exit /b 1
 
 rem :clone <folder> <url> <tag>  shallow clone of one tag into ..\vulkan-deps, unless it is there.
 :clone

@@ -279,8 +279,11 @@ Eleven patches fix SDK 0.11.0 bugs that this game hits, or cut its cost:
 It skips any step that is already done, so after a failure fix the cause and run it again:
 
 1. Clones the SDK at `v0.11.0` with its submodules into `..\rexglue-sdk-src`.
-2. Applies each patch with `git apply`. It says "Applied already" for a patch that is in, and
-   stops if one does not apply.
+2. Applies the patches with `git apply`, or says they are applied already: it compares the SDK
+   source with v0.11.0 plus every patch, as a whole. After an update that adds or changes
+   patches it starts again from v0.11.0 and applies the new set, as long as the source is just
+   what its last run left (it keeps that in the SDK's `.git`). With changes of your own in the
+   SDK source it stops and says how to start over.
 3. Shallow-clones Vulkan-Headers and Vulkan-Loader `v1.4.363` and VulkanMemoryAllocator `v3.3.0`
    into `..\vulkan-deps`, and builds them into `..\vulkan-deps\prefix`
    (`tools\build_vulkan_deps.cmd`). Skipped when `VULKAN_SDK` names a LunarG SDK.
