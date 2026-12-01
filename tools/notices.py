@@ -36,6 +36,9 @@ COMPONENTS = [
      ("upto", r"Released under the BSD license")),
     ("AMD DXBC checksum", "rexgpu-xenos-d3d12.dll", "AMD permissive license",
      "thirdparty/dxbc/DXBCChecksum.cpp", ("lead", r"^\s*#include")),
+    ("AMD FidelityFX CAS (the Sharpening option)", "rexgpu-xenos-d3d12.dll, "
+     "rexgpu-xenos-vulkan.dll", "MIT", "src/gpu/xenos/host/shaders/guest_output_cas.LICENSE.txt",
+     "file"),
     ("RenderDoc in-application API header", "rexgpu-xenos-*.dll", "MIT",
      "thirdparty/renderdoc/renderdoc_app.h", ("lead", r"^\s*#")),
     ("glslang", "rexgpu-xenos-vulkan.dll", "BSD 3-Clause and others (see text)",

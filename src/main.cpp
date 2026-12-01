@@ -332,6 +332,10 @@ class Ncaabb10App : public rex::app::TitleApp {
         // which tears. Mailbox shows the newest whole frame on each refresh, as the flip model
         // does on Direct3D 12; drivers without it fall back to FIFO relaxed, then FIFO.
         {"gpu.vulkan.allow_present_mode_immediate", "false"},
+        // The game draws 720p; scaled to a 1080p display plain bilinear looks soft. Contrast
+        // adaptive sharpening (an SDK patch, cas-sharpening) at half strength restores edges and
+        // text without visible halos or much grain; Options > Sharpening changes it live.
+        {"gpu.xenos.present_sharpness", "50"},
         // The practice court behind the main menu reinterprets its depth buffer as a 640 wide 4x
         // MSAA target with an unclipped rectangle and an 8192 scissor. Without running that
         // draw's vertex shader on the CPU the SDK sizes the target to all of EDRAM; it wraps over

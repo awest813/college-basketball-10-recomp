@@ -1533,6 +1533,25 @@ void PercentSlider(const char* label, const char* setting, float max, const char
   }
 }
 
+// A whole-number setting from 0 to 100 percent; 0 shows as "Off".
+void IntPercentSlider(const char* label, const char* setting, const char* help) {
+  int percent = static_cast<int>(std::lround(GetDouble(setting, 0)));
+  const bool changed = ImGui::SliderInt(label, &percent, 0, 100, percent ? "%d%%" : "Off",
+                                        ImGuiSliderFlags_AlwaysClamp);
+  const std::string text = std::to_string(percent);
+  // Seen while dragging; written to the options file once, on release.
+  if (changed && ImGui::IsItemActive()) {
+    if (g_registry) {
+      (void)g_registry->SetText(setting, text);
+    }
+  } else if (changed || ImGui::IsItemDeactivatedAfterEdit()) {
+    SetAndSave(setting, text);
+  }
+  if (help) {
+    ImGui::SetItemTooltip("%s", help);
+  }
+}
+
 // The keyboard-as-controller bindings Options edits, in the order a pad's buttons are usually
 // listed. Each is an SDK setting (hid.keybind_*) holding a comma separated list of keys.
 struct KeyRow {
@@ -1667,6 +1686,10 @@ class OptionsDialog final : public rex::ui::DialogBase {
         static const char* const aa_values[] = {"none", "fxaa", "fxaa_extreme"};
         Combo("Anti-aliasing *", "gpu.xenos.swap_post_effect", aa_labels, aa_values);
         ImGui::SetItemTooltip("Smooths jagged edges on the final picture. No measurable cost.");
+        IntPercentSlider("Sharpening", "gpu.xenos.present_sharpness",
+                         "Sharpens the picture as it is scaled to the window (AMD FidelityFX\n"
+                         "CAS), so 720p looks less soft on a 1080p or larger display. Off scales\n"
+                         "it plain (bilinear). Strong settings bring out grain. No measurable cost.");
         bool fps = Settings().show_fps.Get();
         if (ImGui::Checkbox("Show frame rate", &fps)) {
           SetAndSave("ncaabb10.show_fps", fps ? "true" : "false");

@@ -162,7 +162,7 @@ Worked on 2026-11-25; items 13-16 are done.
 
 18. **The work exists only on this disk: mostly done.**
     - The project is on GitHub.
-    - The SDK branch `ncaabb10-fixes` still has no remote. Its twelve patches are in `patches/`,
+    - The SDK branch `ncaabb10-fixes` still has no remote. Its thirteen patches are in `patches/`,
       and `tools/setup_sdk.cmd` / `.sh` rebuild the branch's source from them on a clean
       v0.11.0.
 19. **There's no regression suite or CI.**
@@ -382,9 +382,8 @@ Worked on 2026-11-25; items 13-16 are done.
     - **Open:**
       - Mailbox on a real Linux GPU, and a Linux driver without it (FIFO relaxed then FIFO,
         which waits for vsync), are untested.
-      - The only upscale filter is bilinear (720p to a 1080p display looks soft); the SDK has no
-        FSR or sharpening pass. 2x render resolution is the sharper choice where the card holds
-        60.
+      - The only upscale filter was bilinear (720p to a 1080p display looks soft). Done: CAS
+        sharpening (item 32).
       - The 30 fps pregame stretch (item 8a) and exclusive fullscreen remain as before.
 
 28. **Fourth pass: an independent review, the crash dialog, the setup screens (2026-11-30).** A
@@ -563,3 +562,26 @@ Worked on 2026-11-25; items 13-16 are done.
         threads against 14) and shows the title screen with PRESS START at 45 s and 70 s. The one
         error in its log ("indirect buffer failed to execute a packet") came as `timeout`
         ended the title. Windows is unaffected: it does not build this file.
+32. **Renderer: sharpening (2026-12-01).** The game draws 720p, and the SDK scaled that to the
+    window plain bilinear, so a 1080p display looked soft (item 27).
+    - **Added:**
+      - SDK patch `cas-sharpening`: a third present effect beside bilinear and dithered bilinear,
+        the scaling filter of AMD FidelityFX CAS (MIT; its notice is in the packaged
+        `THIRD_PARTY_NOTICES.txt`), written as an HLSL shader for Direct3D 12 (`fxc`, SM 5.1) and a
+        GLSL twin for Vulkan (`glslangValidator`; the Windows SDK's `dxc` has no SPIR-V output).
+        `tools/bytes_to_header.py` writes the bytecode headers. It shares the bilinear effect's
+        bindings, with one more constant. `gpu.xenos.present_sharpness` (0-100) picks it and is
+        read every frame.
+      - Options > Display > Sharpening, a slider that applies at once; the port defaults it to
+        50%. Off is the old bilinear.
+    - **Checked:**
+      - Windows, 1920x1061 window, title screen, 0 against 80: edges, text, hair and lettering
+        crisper with no halos; 80 brings out grain in dark gradients, hence 50.
+      - D3D12 and Vulkan on Windows at 80 match (mean difference 0.16 of 255).
+      - Into a Play Now game at 1080p at 0 and 50: the same frame times (the pregame stretch at
+        30 fps, then play), the score bar clean at 2x zoom, no errors.
+      - Options: the slider shows 50% by default; typing 0 (Enter, 0, Enter) turned it Off on the
+        next frame and saved `present_sharpness = 0`.
+      - Linux (WSL, llvmpipe, 1280x720 at 1:1): builds with 0 warnings and reaches the title.
+    - **Open:** a real 4K display (a 3x upscale, where CAS is past its design range) and how the
+      sharpening looks to players over a full game.

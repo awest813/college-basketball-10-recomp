@@ -91,8 +91,8 @@ The keyboard is also player 1's controller, alongside any pad (Options, "Keyboar
 | F, K | Left, right stick press |
 
 Options (F1) has:
-- **Display:** fullscreen, aspect ratio, render resolution, anti-aliasing (FXAA), and a frame rate
-  counter for the top right corner.
+- **Display:** fullscreen, aspect ratio, render resolution, anti-aliasing (FXAA), sharpening, and
+  a frame rate counter for the top right corner.
 - **Graphics:** the graphics card (when the computer has more than one), texture filtering, vsync,
   render path.
 - **Audio:** volume, mute.
@@ -228,7 +228,7 @@ an extracted folder.
 
 ## Patched SDK (recommended for Release)
 
-Twelve patches fix SDK 0.11.0 bugs that this game hits, or cut its cost:
+Thirteen patches fix SDK 0.11.0 bugs that this game hits, cut its cost, or add what it needs:
 
 - `patches/rexglue-sdk-0.11.0-texture-watch-race.patch`: the texture cache could stop watching a
   texture the CPU was still filling, leaving the broadcast text (score bar, lineups, rankings)
@@ -275,6 +275,11 @@ Twelve patches fix SDK 0.11.0 bugs that this game hits, or cut its cost:
   named the exe; it now carries the game's name and says where the log is. Shown on the crashed
   thread it closed by itself within seconds in four of six test crashes, taking the process with
   it; it now runs on a thread of its own and stays until closed.
+- `patches/rexglue-sdk-0.11.0-cas-sharpening.patch`: the picture was scaled to the window plain
+  bilinear, soft at 1080p. Adds `gpu.xenos.present_sharpness` (0-100), which scales it with AMD
+  FidelityFX CAS's contrast adaptive sharpening instead, on Direct3D 12 and Vulkan (shader sources
+  beside their bytecode; `tools/bytes_to_header.py` writes the headers). Read every frame, so
+  Options changes it at once.
 - `patches/rexglue-sdk-0.11.0-event-handoff.patch` (Linux and macOS): setting an auto reset event
   left the signal for whichever thread checked first, where Windows and the console hand it to a
   thread already waiting. The loading screen's main loop leaves a critical section and enters it
@@ -453,7 +458,10 @@ override them) matter as well:
   with hitches up to 160 ms in the first minutes of a game that a warm cache does not have.
 - Render resolution 2x (1440p) held 60 fps in game on the A750 and 3x (2160p) about 40; the first
   start after a change spends a second or two rebuilding pipelines. FXAA (Options, Anti-aliasing)
-  costs no measurable fps. Every run, at any setting, drops to a steady 30 fps for about 30 s of
+  costs no measurable fps. Neither does Sharpening (`gpu.xenos.present_sharpness`, 50% by
+  default): contrast adaptive sharpening as the 720p picture is scaled to the window, where the SDK
+  scaled it plain bilinear and a 1080p display looked soft (SDK patch `cas-sharpening`). It
+  applies at once; 0 is Off, the old bilinear. Every run, at any setting, drops to a steady 30 fps for about 30 s of
   the pregame presentation with the CPU and GPU mostly idle; it looks like the game's own pacing
   of that sequence and returns to 60 when play starts.
 - D3D12 on Windows. `--gpu.driver=vulkan` also runs there, draws the game the same and holds
