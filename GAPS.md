@@ -107,17 +107,20 @@ Worked on 2026-11-25. Each item says what is done and what is still open.
 
 ## 3. Game coverage
 
-10. **Most modes were never played through.** Checked:
+10. **Game modes: toured on 2026-12-14 (item 35).** Checked:
     - Play Now: a full game.
-    - Dynasty: a whole simulated season into the next one, saved and loaded back (item 33).
+    - Dynasty: a whole simulated season into the next one, saved and loaded back (item 33), and one
+      game played from the hub.
+    - NCAA Tournament (a full game, saved and loaded), Maui Invitational, NIT Season Tip-Off (the
+      final played and lost).
+    - Coaches Corner's tutorial movie, Instant Replay, and My NCAA: team management,
+      creating, editing and deleting a player, the coach, My Highlight Reel, EA Trax, Credits.
     - Profile, roster saves, the online menus' offline message, and player 2 in a full game.
 
     Not checked:
-    - playing (not simulating) Dynasty games, recruiting by hand, and a second season's postseason
-    - tournament modes
-    - create-a-player (`createplayercache1.big`)
-    - practice and the tutorials
-    - the attract and tutorial movies (`data/gfx/movies/*.vp6`); the boot logo movies play
+    - recruiting by hand, and a second season's postseason
+    - winning a tournament, and the other preseason tournaments
+    - the ESPN ticker's options, and the practice court's controls
 11. **Long runs: two hours, two games (2026-11-30, item 29).** Memory grew 69 MB over the first
     game and 34 MB over the second, flat between them; whether that keeps growing over more games
     is open. A simulated Dynasty season (item 33) took the game from 707 MB to 739 MB.
@@ -675,3 +678,24 @@ Worked on 2026-11-25; items 13-16 are done.
       - Windows and Linux build with 0 warnings. Windows, both renderers: two Dynasty saves listed
         once each, loaded to the hub, no errors and no read warnings. Linux (WSL): the title.
     - **Open:** a real GPU without the extension. Other uses of the stencil may show a difference.
+35. **Tour of the game modes, and two fixes (2026-12-14).** Windows, Direct3D 12, Release, the
+    virtual controller. No run logged an error.
+    - **Fixed: photos and clips saved from Instant Replay were noise.** The game has the GPU copy
+      the picture into a texture and reads that with the CPU. The SDK leaves such copies on the
+      graphics card (`gpu.xenos.readback_resolve` is `none`), so the encoder got stale memory.
+      `src/capture_readback.cpp` sets it to `full` from the moment a picture is asked for until it
+      has been read, so nothing else pays for it. `NCAABB10_CAPTURE_READBACK=0` turns it off.
+      - Checked: a photo and a clip saved on Direct3D 12, on Vulkan, and on Direct3D 12 at 2x
+        resolution, and the pictures taken out of the saved files. The ones at 1x on
+        Direct3D 12 also open in My Highlight Reel, where the clip plays; the other clips were
+        judged by their thumbnail only. The setting is `none` again after a photo and
+        after a canceled clip.
+      - Photos and clips saved before the fix stay noise.
+    - **Fixed: My NCAA > EA Sports Extras > Achievements did nothing.** It asks the console for its
+      achievements screen, and the SDK's export is empty. It now opens a list of the port's own (also
+      on F7, in place of the SDK's), with the game's icons, that a controller can scroll and close.
+    - **Not faults of the port:** Rival Challenge and ESPN On Demand need Xbox Live and say so; Xbox
+      Live Marketplace opens nothing. The dark blue spot in the top left corner of the legal screen
+      has exactly the color of the Notre Dame logo's border there, and is one texel of a texture
+      stretched over the screen: most likely the game's own art. Not compared with a console.
+    - Linux (WSL) builds with 0 warnings and reaches the title. Neither fix was tried there.

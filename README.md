@@ -59,6 +59,7 @@ python -I tools/xiso.py extract "NCAA Basketball 10 (USA).iso" assets
 | Esc | B or Start | Close Options | Close Options |
 | F11, Alt+Enter | | Fullscreen | Fullscreen |
 | F4 | | All SDK settings | All SDK settings |
+| F7 | | | Achievements (also under My NCAA > EA Sports Extras) |
 
 Any XInput, PlayStation, Switch Pro or other controller SDL knows works, and can be plugged in at
 any time; the launcher names the connected ones, Options says which player each one is, and in
@@ -425,6 +426,7 @@ breakpoint can go on the game's own instructions.
 | `NCAABB10_GPU_WAIT_SPIN=1` | The game's GPU wait spins, as the SDK does, instead of sleeping |
 | `NCAABB10_BOOTFLOW_FIX=0` | Turns off the fix for the shootaround "LOADING" box that could stay up for the session |
 | `NCAABB10_POSE_REDRAW=0` | Draws the ESPN.com story picture only once, as the game does: black when its pipelines are not compiled yet |
+| `NCAABB10_CAPTURE_READBACK=0` | Turns off the fix for saved replay photos and clips, which are noise without it |
 | `NCAABB10_INPUT_FILE=<file>` | Follows the file for test input (see Automated testing) |
 | `NCAABB10_TEST_ISO=<iso>` | Starts the disc image setup on that file |
 | `NCAABB10_TEST_IMPORT=<folder>` | Starts **Bring over saves** from that folder |
