@@ -634,6 +634,15 @@ Worked on 2026-11-25; items 13-16 are done.
       game reads as 0, the profile. Moving the highlight corrects it only with more than two files.
       `src/save_list_fix.cpp` answers an undefined type with the first save's type. Only the heading
       was wrong; loading always used the right save. Checked with two saves: "MY DYNASTY".
-    - **Open:**
-      - The first ESPN.com story after the first load showed a black picture; later stories and a
-        second session's first story had theirs.
+    - **Fixed since (2026-12-14):** the first ESPN.com story after a first Dynasty load had a black
+      picture. The picture (a posed player over a background) is drawn into a texture for a single
+      frame, and the SDK skips draws whose pipelines are still compiling
+      (`gpu.xenos.async_shader_compilation`), so with no pipelines stored from an earlier run
+      nothing was ever drawn in it. Not rare: every run tried with an empty shader cache had it,
+      on Direct3D 12 and on Vulkan, so a fresh install should too. `src/pose_redraw.cpp` has the game draw the picture twice more before using it
+      (about 40 ms), which is enough because both renderers finish the waiting pipelines at the end
+      of a frame's submission; `NCAABB10_POSE_REDRAW=0` turns it off. Checked on Windows with an
+      empty shader cache, both renderers: black with it off, drawn with it on; and a second story
+      after simulating two weeks (Direct3D 12). On Linux only the boot was checked.
+    - **Open:** other pictures the game draws only once would have the same problem on a first
+      run; none is known.
