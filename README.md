@@ -409,6 +409,7 @@ breakpoint can go on the game's own instructions.
 | `NCAABB10_TRACE_PHYS=1` | Logs every physical memory allocation and free |
 | `NCAABB10_AUDIO_DUMP=<file.wav>` | Records the game's 5.1 mix as it submits it, before the SDK's mix |
 | `NCAABB10_GPU_WAIT_SPIN=1` | The game's GPU wait spins, as the SDK does, instead of sleeping |
+| `NCAABB10_BOOTFLOW_FIX=0` | Turns off the fix for the shootaround "LOADING" box that could stay up for the session |
 | `NCAABB10_INPUT_FILE=<file>` | Follows the file for test input (see Automated testing) |
 | `NCAABB10_TEST_ISO=<iso>` | Starts the disc image setup on that file |
 | `NCAABB10_TEST_IMPORT=<folder>` | Starts **Bring over saves** from that folder |

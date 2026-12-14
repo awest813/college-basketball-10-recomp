@@ -611,15 +611,22 @@ Worked on 2026-11-25; items 13-16 are done.
         scores and tournament results, after a prompt.
       - Each save, the autosave too, gets a new folder (`DYNASTY_0 <UTC time>`) and the old one is
         removed.
+    - **Fixed since (2026-12-13):** a "LOADING" box under the bottom ticker stayed on every
+      screen for the rest of the session in most boots. It is the shootaround's status box, which
+      should change to "PRESS START FOR MENU" when the front end has loaded and go away on the
+      menu. The game's bootflow UI handler (`sub_828AD200`) shows the box on message 12 (the
+      shootaround starts while the front end load is flagged as running) and ends it on message 13
+      (the load is done), but message 13 does nothing unless the box is already up, and nothing
+      orders the two. When the load finishes first, 13 is dropped and 12 puts up a box nobody
+      takes down. Pressing START on the "Loading team and player data" screen, or slow runs (heavy
+      logging), made it happen every time; a normal boot lost the race some of the time.
+      `src/bootflow_fix.cpp` remembers a 13 that found no box and sends it again right after 12,
+      the order the handler expects; the log says `bootflow loading box shown after the load
+      completed` when it does. `NCAABB10_BOOTFLOW_FIX=0` turns it off. Checked: START on the
+      loading screen, a normal boot, the menus and the Dynasty hub, no box. The cache and online
+      leads were wrong: the `FileCopier` thread ends at once because its copy list is empty, which
+      is the game's normal path.
     - **Open:**
-      - A "LOADING" box under the bottom ticker stays on every menu screen, and on the
-        shootaround loading screen while the game already waits for START. It was there on
-        2026-11-23 too, so nothing recent caused it. With kernel, filesystem and XAM logging at
-        debug or trace there is no failing or pending call behind it. The game looks for
-        `cache:\preloadfe1.big` and `cache:\patchdata1.big` on the utility drive and starts a
-        `FileCopier` thread, but nothing is ever copied there, so a background install to the
-        utility drive that never runs is one lead. The online ticker ("sign in to the EA
-        servers ...") is the other. Not compared against a console.
       - The load list's heading read "MY DYNASTY" with one Dynasty save and "NCAA BASKETBALL 10
         PROFILE" with two. The save headers hold the right names, and the text is not in the save
         data. Cosmetic; the cause is not found.
