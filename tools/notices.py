@@ -18,7 +18,8 @@ from pathlib import Path
 #   ("upto", end): the file's opening lines, through the first line matching end
 #   ("from", start): from the first line matching start to the end
 COMPONENTS = [
-    ("ReXGlue SDK (with portions from Xenia)", "every rex*.dll", "BSD 3-Clause",
+    ("ReXGlue SDK (with portions from Xenia, and three fixes adapted from NCAA BB Forever by "
+     "dcmpbass, https://github.com/dcmpbass/ncaabb_forever)", "every rex*.dll", "BSD 3-Clause",
      "LICENSE", "file"),
     ("SDL 3", "SDL3.dll", "zlib", "thirdparty/sdl3/LICENSE.txt", "file"),
     ("Dear ImGui", "rexbase.dll", "MIT", "thirdparty/imgui/LICENSE.txt", "file"),

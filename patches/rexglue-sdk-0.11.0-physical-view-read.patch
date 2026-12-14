@@ -1,0 +1,136 @@
+diff --git a/src/kernel/object/file_object.cpp b/src/kernel/object/file_object.cpp
+index c153d374..bb18ed7d 100644
+--- a/src/kernel/object/file_object.cpp
++++ b/src/kernel/object/file_object.cpp
+@@ -18,6 +18,7 @@
+ #include <rex/math.h>
+ #include <rex/memory.h>
+ #include <rex/kernel/heap.h>
++#include <rex/kernel/runtime_settings.h>
+ #include <rex/kernel/title_runtime.h>
+ #include <rex/kernel/object/object_table.h>
+ #include <rex/kernel/object/io_completion_object.h>
+@@ -25,6 +26,7 @@
+ #include <rex/platform/sync.h>
+ 
+ #include <span>
++#include "kernel/settings_access.h"
+ #include "kernel/title_state.h"
+ 
+ namespace rex::kernel {
+@@ -48,6 +50,42 @@ void NotifyIOCompletionPorts(TitleRuntime& runtime, FileObject& file,
+   }
+ }
+ 
++/**
++ * Returns whether file data can be stored in a range of a physical view.
++ *
++ * The views at 0xA0000000, 0xC0000000 and 0xE0000000 share one physical memory but each keeps its
++ * own page table, so pages committed through one view are uncommitted in the others. The data is
++ * stored through the physical mapping, which stays accessible unless protect_on_release is set.
++ * Only pages committed without write access refuse the data, as a write to them would fault.
++ *
++ * @param out_uncommitted Receives whether a page is not committed in this view.
++ */
++bool PhysicalRangeAcceptsRead(PhysicalHeap* heap, u32 low_address, u32 high_address,
++                              bool* out_uncommitted) {
++  *out_uncommitted = false;
++  // QueryRegionInfo counts whole pages from the address it is given.
++  u64 address = low_address & ~(heap->GetPageSize() - 1);
++  while (address <= high_address) {
++    HeapAllocation region{};
++    if (!heap->QueryRegionInfo(static_cast<u32>(address), &region) || !region.region_size) {
++      return false;
++    }
++    if (region.state & kMemoryAllocationCommit) {
++      if (!(region.protect & kMemoryProtectRead) ||
++          !(region.protect & (kMemoryProtectWrite | kMemoryProtectWriteCombine))) {
++        return false;
++      }
++    } else {
++      if (GetRuntimeSettings().protect_on_release.Get()) {
++        return false;
++      }
++      *out_uncommitted = true;
++    }
++    address += region.region_size;
++  }
++  return true;
++}
++
+ }  // namespace
+ 
+ X_STATUS FileObject::ReadInternal(TitleRuntime& runtime, u32 buffer_address, u32 buffer_length,
+@@ -78,11 +116,16 @@ X_STATUS FileObject::ReadInternal(TitleRuntime& runtime, u32 buffer_address, u32
+             buffer_start_heap->GetHeapType() == kernel::HeapType::kGuestPhysical
+                 ? static_cast<rex::kernel::PhysicalHeap*>(buffer_start_heap)
+                 : nullptr;
++        bool uncommitted = false;
+         if (buffer_physical_heap &&
+-            buffer_physical_heap->QueryRangeAccess(buffer_address, buffer_guest_high_address) !=
+-                memory::PageAccess::kReadWrite) {
++            !PhysicalRangeAcceptsRead(buffer_physical_heap, buffer_address,
++                                      buffer_guest_high_address, &uncommitted)) {
+           result = X_STATUS_ACCESS_VIOLATION;
+         } else {
++          if (uncommitted) {
++            REXSYS_WARN("file read into {:08X}-{:08X}, pages not committed in this physical view",
++                        buffer_address, buffer_guest_high_address);
++          }
+           auto read = file->Read(
+               std::span<u8>(buffer_physical_heap
+                                 ? memory->TranslatePhysical(
+diff --git a/tests/unit/kernel/files_test.cpp b/tests/unit/kernel/files_test.cpp
+index a2c9d75f..707a6c66 100644
+--- a/tests/unit/kernel/files_test.cpp
++++ b/tests/unit/kernel/files_test.cpp
+@@ -628,6 +628,49 @@ REX_TEST_CASE("files: sequential reads advance the position", "[kernel][files]")
+   });
+ }
+ 
++// Based on sdk-patches/0003 of https://github.com/dcmpbass/ncaabb_forever.
++REX_TEST_CASE("files: a read into a physical view takes pages another view committed",
++              "[kernel][files]") {
++  KernelFixture fixture([](const std::filesystem::path& root) {
++    std::ofstream out(root / "seq.bin", std::ios::binary);
++    const char bytes[8] = {0, 1, 2, 3, 4, 5, 6, 7};
++    out.write(bytes, sizeof(bytes));
++  });
++  fixture.RunOnGuestThread([](Caller& c) {
++    const u32 handle_ptr = c.Alloc(4);
++    const u32 status_block = c.Alloc(8);
++    REQUIRE(c.Kernel("NtCreateFile", {handle_ptr, 0x80100000, c.AllocAttributes("game:\\seq.bin"),
++                                      status_block, 0, 0, 3, 1, 0x20}) == 0);
++    const u32 handle = c.Load32(handle_ptr);
++
++    // 64 KiB pages, committed in the view at 0xA0000000 only.
++    constexpr u32 kReadWrite = 0x20000004;
++    const u32 address =
++        c.Kernel("MmAllocatePhysicalMemoryEx", {0, 0x10000, kReadWrite, 0, 0xFFFFFFFF, 0});
++    REQUIRE(address >= 0xA0000000);
++    REQUIRE(address < 0xC0000000);
++    const u32 alias = address - 0xA0000000 + 0xC0000000;
++    CHECK(c.Kernel("NtReadFile", {handle, 0, 0, 0, status_block, alias, 4, 0}) == 0);
++    CHECK(c.Load32(address) == 0x00010203);
++    CHECK(c.Kernel("NtReadFile", {handle, 0, 0, 0, status_block, address, 4, 0}) == 0);
++    CHECK(c.Load32(address) == 0x04050607);
++
++    // Across two uncommitted pages, in the view of 4 KiB pages that starts 4 KiB into the memory.
++    const u32 small_pages = address - 0xA0000000 - 0x1000 + 0xE0000000;
++    CHECK(c.Kernel("NtReadFile",
++                   {handle, 0, 0, 0, status_block, small_pages + 0xFFE, 4, c.AllocQuad(2)}) == 0);
++    CHECK(c.Load32(address + 0xFFE) == 0x02030405);
++
++    // Pages committed without write access still refuse the data.
++    c.Kernel("MmSetAddressProtect", {address, 0x10000, 0x02});
++    CHECK(c.Kernel("NtReadFile", {handle, 0, 0, 0, status_block, address, 4, c.AllocQuad(0)}) ==
++          rex::kernel::X_STATUS_ACCESS_VIOLATION);
++    CHECK(c.Load32(address) == 0x04050607);
++    c.Kernel("MmFreePhysicalMemory", {0, address});
++    c.Kernel("NtClose", {handle});
++  });
++}
++
+ REX_TEST_CASE("files: full attributes report the size", "[kernel][files]") {
+   KernelFixture fixture([](const std::filesystem::path& root) {
+     std::ofstream out(root / "size.bin", std::ios::binary);

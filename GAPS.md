@@ -162,7 +162,7 @@ Worked on 2026-11-25; items 13-16 are done.
 
 18. **The work exists only on this disk: mostly done.**
     - The project is on GitHub.
-    - The SDK branch `ncaabb10-fixes` still has no remote. Its thirteen patches are in `patches/`,
+    - The SDK branch `ncaabb10-fixes` still has no remote. Its sixteen patches are in `patches/`,
       and `tools/setup_sdk.cmd` / `.sh` rebuild the branch's source from them on a clean
       v0.11.0.
 19. **There's no regression suite or CI.**
@@ -646,3 +646,26 @@ Worked on 2026-11-25; items 13-16 are done.
       after simulating two weeks (Direct3D 12). On Linux only the boot was checked.
     - **Open:** other pictures the game draws only once would have the same problem on a first
       run; none is known.
+34. **Three SDK fixes from NCAA BB Forever (2026-12-14).**
+    [NCAA BB Forever](https://github.com/dcmpbass/ncaabb_forever) by dcmpbass is an independent
+    Linux port of the same game. Its `sdk-patches/` (BSD 3-Clause, for ReXGlue 0.10.1) fix three
+    bugs that 0.11.0 still had. Ported here with credit; its other SDK fixes were already covered
+    by patches of ours.
+    - **`physical-view-read`** (its 0003): a file read failed when its pages were committed through
+      another view of physical memory, and the game answers that with its disc error. The
+      `physical-heap-release-race` patch had already removed the one cause seen here, so this is a
+      second line of defense. Such a read now logs `pages not committed in this physical view`.
+    - **`vulkan-stencil-bit`** (its 0002): without `VK_EXT_shader_stencil_export`, copying a depth
+      buffer set every stencil bit. The game makes such copies all the time, about 700 a second.
+    - **`content-aggregate-common`** (its 0001, the half about content): a list of the content of
+      no profile had every item twice. Never seen in this port's menus.
+    - **Checked:**
+      - The first and the last have SDK unit tests, which fail without the fix and pass with it.
+        The SDK's kernel, XAM, file and GPU tests otherwise fail on the same 30 checks, and crash at
+        the same test, with and without the three patches.
+      - The stencil fix on an Arc A750 with the extension switched off in a throwaway build: the
+        copy shader had no bit test and discarded nothing without the fix, and has both with it. A
+        Play Now game drew right, but it looked right without the fix too.
+      - Windows and Linux build with 0 warnings. Windows, both renderers: two Dynasty saves listed
+        once each, loaded to the hub, no errors and no read warnings. Linux (WSL): the title.
+    - **Open:** a real GPU without the extension. Other uses of the stencil may show a difference.

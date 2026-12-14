@@ -1,0 +1,15 @@
+diff --git a/src/gpu/xenos/vulkan/render_target_cache.cpp b/src/gpu/xenos/vulkan/render_target_cache.cpp
+index 388026e1..b16e88e5 100644
+--- a/src/gpu/xenos/vulkan/render_target_cache.cpp
++++ b/src/gpu/xenos/vulkan/render_target_cache.cpp
+@@ -3400,6 +3400,10 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
+           }
+         } break;
+       }
++    } else if (mode.output == TransferOutput::kStencilBit && source_stencil[0] != spv::NoResult) {
++      // Only the stencil is bound for a stencil bit draw from depth. Without a packed value the bit
++      // test below is left out, and every sample gets stencil 0xFF.
++      packed = source_stencil[0];
+     } else if (source_depth_float[0] != spv::NoResult) {
+       if (mode.output == TransferOutput::kDepth && dest_depth_format == source_depth_format) {
+         builder.createStore(source_depth_float[0], output_fragment_depth);

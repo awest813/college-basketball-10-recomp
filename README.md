@@ -6,8 +6,9 @@ you supply your own disc.
 
 The repository's own code is under the MIT license ([LICENSE](LICENSE)). That covers neither the
 game nor code generated from it, nor the ReXGlue SDK and its libraries, which keep their own
-licenses (the SDK patches in `patches/` are offered under the SDK's BSD 3-Clause license). Not
-affiliated with or endorsed by EA or the NCAA.
+licenses (the SDK patches in `patches/` are offered under the SDK's BSD 3-Clause license). See
+[Credits](#credits) for the work this port builds on. Not affiliated with or endorsed by EA or
+the NCAA.
 
 Status (Windows, Direct3D 12 Xenos backend, patched SDK): a full Play Now game plays from tip-off
 to the post-game menu in a Release build; menus, profile, saves and the in-game broadcast overlays
@@ -230,7 +231,7 @@ an extracted folder.
 
 ## Patched SDK (recommended for Release)
 
-Thirteen patches fix SDK 0.11.0 bugs that this game hits, cut its cost, or add what it needs:
+Sixteen patches fix SDK 0.11.0 bugs, cut this game's cost, or add what it needs:
 
 - `patches/rexglue-sdk-0.11.0-texture-watch-race.patch`: the texture cache could stop watching a
   texture the CPU was still filling, leaving the broadcast text (score bar, lineups, rankings)
@@ -288,6 +289,16 @@ Thirteen patches fix SDK 0.11.0 bugs that this game hits, cut its cost, or add w
   again at once, so it took the signal meant for the loader queued on that section every time:
   the game stayed on its first "LOADING..." screen. The event now hands its signal to the
   longest waiting thread, and passes it on if that thread stops waiting first.
+- `patches/rexglue-sdk-0.11.0-physical-view-read.patch`: a file read into physical memory failed
+  when its pages were not committed in the view the buffer's address belongs to, though the same
+  memory was committed through another view; the game answers a failed read with its disc error.
+  The read now goes ahead with a warning, and only pages committed without write access refuse it.
+  Adapted from NCAA BB Forever (see Credits).
+- `patches/rexglue-sdk-0.11.0-vulkan-stencil-bit.patch`: on a Vulkan device without
+  `VK_EXT_shader_stencil_export`, copying a depth buffer to another layout left every stencil bit
+  set instead of copying the stencil. Adapted from NCAA BB Forever.
+- `patches/rexglue-sdk-0.11.0-content-aggregate-common.patch`: a title that asked for the content
+  of no profile (xuid 0) got each item, such as a save, twice. Adapted from NCAA BB Forever.
 
 `tools\setup_sdk.cmd [jobs] [release|debug|relwithdebinfo|all]` sets them up beside this folder.
 It skips any step that is already done, so after a failure fix the cause and run it again:
@@ -598,3 +609,14 @@ game and screenshots it (it needs a profile save with autosave on in the build's
 Steps are `watch:<seconds>:<interval>:<prefix>`, `wait:<seconds>`, `key:<System.Windows.Forms.Keys name>` and `shot:<name>`. Waits are
 fixed, so leave margin: loads take 30-60 s in a Debug build. Waits take fractions (`wait:0.4`);
 a `ui:` press takes the game about 0.2 s to deliver, so leave at least that between presses.
+
+## Credits
+
+- The [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) by Tom Clay and contributors, and
+  [Xenia](https://xenia.jp) by Ben Vanik and contributors, which it derives from: the recompiler
+  and the runtime this port stands on.
+- [NCAA BB Forever](https://github.com/dcmpbass/ncaabb_forever) by dcmpbass and contributors, an
+  independent Linux port of the same game (copyright (c) 2026 dcmpbass and ncaabb_forever
+  contributors). Three of the SDK patches above are adapted from its `sdk-patches/`
+  (0001, 0002 and 0003, under the SDK's BSD 3-Clause license): `physical-view-read`,
+  `vulkan-stencil-bit` and `content-aggregate-common`. None of its decompiled source is used here.

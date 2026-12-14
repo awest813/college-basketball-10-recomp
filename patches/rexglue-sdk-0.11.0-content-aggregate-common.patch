@@ -1,0 +1,90 @@
+diff --git a/src/xam/xam_content_aggregate.cpp b/src/xam/xam_content_aggregate.cpp
+index 33c556c2..1aa1d3f4 100644
+--- a/src/xam/xam_content_aggregate.cpp
++++ b/src/xam/xam_content_aggregate.cpp
+@@ -105,7 +105,8 @@ u32 XamContentAggregateCreateEnumerator_entry(u64 xuid, u32 device_id, u32 conte
+         }
+       }
+ 
+-      if (profile_xuid != 0) {
++      // With xuid 0 the common content is already listed above.
++      if (profile_xuid != 0 && xuid != 0) {
+         auto common_datas = CurrentXAM().GetContentManager().ListContent(
+             std::to_underlying(rex::xam::DummyDeviceID::kHDD), 0, content_type_enum, title_id);
+         for (const auto& content_data : common_datas) {
+diff --git a/tests/unit/kernel/enumerate_test.cpp b/tests/unit/kernel/enumerate_test.cpp
+index e48d8482..b7e99936 100644
+--- a/tests/unit/kernel/enumerate_test.cpp
++++ b/tests/unit/kernel/enumerate_test.cpp
+@@ -13,19 +13,27 @@
+ 
+ #include <chrono>
+ #include <cstring>
++#include <filesystem>
++#include <format>
++#include <string>
+ #include <thread>
++#include <utility>
+ #include <vector>
+ 
+ #include <rex/kernel/title_runtime.h>
+ #include "xam/enumerator_object.h"
++#include <rex/kernel/types/content.h>
+ #include <rex/kernel/types/io.h>
+ #include <rex/kernel/heap.h>
+ #include <rex/kernel/object/object.h>
+ #include <rex/kernel/types/status.h>
+ #include <rex/kernel/object/object_table.h>
++#include <rex/xam/user_profile.h>
+ 
+ #include "kernel_fixture.h"
++#include "title_image.h"
+ #include "kernel/title_state.h"
++#include "xam/xam_state.h"
+ 
+ using rex::test::Caller;
+ using rex::test::KernelFixture;
+@@ -170,6 +178,43 @@ REX_TEST_CASE("enumerate: the aggregate message writes a count of 0 when no item
+   });
+ }
+ 
++// Based on sdk-patches/0001 of https://github.com/dcmpbass/ncaabb_forever.
++REX_TEST_CASE("enumerate: the content aggregate lists common content once",
++              "[kernel][enumerate][content]") {
++  KernelFixture fixture([](const std::filesystem::path& root) { rex::test::WriteTitle(root); });
++  fixture.RunOnGuestThread([&fixture](Caller& c) {
++    REQUIRE(StateOf(c.GetRuntime()).LoadXEXImage("game:\\default.xex"));
++    const u64 profile = rex::xam::CurrentXAM().GetUserProfile().GetXUID();
++    REQUIRE(profile != 0);
++    const std::string title = std::format("{:08X}", rex::test::kTitleId);
++    for (const auto& [xuid, name] : {std::pair<u64, const char*>{0, "common"}, {profile, "own"}}) {
++      std::filesystem::create_directories(fixture.GetRoot() / std::format("{:016X}", xuid) / title /
++                                          "00000001" / name);
++    }
++    const auto list = [&c](u64 xuid) {
++      std::vector<std::string> names;
++      const u32 handle_ptr = c.Alloc(4);
++      REQUIRE(c.XAM("XamContentAggregateCreateEnumerator", {xuid, 1, 1, 0, handle_ptr}) == 0);
++      const u32 handle = c.Load32(handle_ptr);
++      using rex::kernel::XCONTENT_AGGREGATE_DATA;
++      const u32 buffer = c.Alloc(sizeof(XCONTENT_AGGREGATE_DATA));
++      const u32 items_ptr = c.Alloc(4);
++      while (names.size() < 8 &&
++             c.XAM("XamEnumerate",
++                   {handle, 0, buffer, sizeof(XCONTENT_AGGREGATE_DATA), items_ptr, 0}) == 0) {
++        names.push_back(StateOf(c.GetRuntime())
++                            .GetAddressSpace()
++                            ->TranslateVirtual<XCONTENT_AGGREGATE_DATA*>(buffer)
++                            ->GetFileName());
++      }
++      CHECK(c.Kernel("NtClose", {handle}) == 0);
++      return names;
++    };
++    CHECK(list(0) == std::vector<std::string>{"common"});
++    CHECK(list(profile) == std::vector<std::string>{"own", "common"});
++  });
++}
++
+ REX_TEST_CASE("enumerate: XamEnumerate with an invalid handle reports 0 items",
+               "[kernel][enumerate]") {
+   KernelFixture fixture;
