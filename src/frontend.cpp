@@ -33,23 +33,29 @@
 #include <vector>
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <rex/app/app.h>
 #include <rex/app/title_app.h>
 #include <rex/bit.h>
 #include <rex/apu/audio_system.h>
+#include <rex/filesystem/xdbf.h>
 #include <rex/gpu/graphics_system.h>
 #include <rex/hid/binding.h>
 #include <rex/hid/input_system.h>
 #include <rex/input_keys.h>
+#include <rex/kernel/title_runtime.h>
 #include <rex/logging/log_category.h>
 #include <rex/path_settings.h>
+#include <rex/ppc/hook.h>
 #include <rex/setting.h>
 #include <rex/settings_registry.h>
 #include <rex/string/text.h>
+#include <rex/title.h>
 #include <rex/ui/dialog.h>
 #include <rex/ui/ui_event.h>
 #include <rex/ui/ui_system.h>
+#include <rex/xam/achievement_manager.h>
 
 #include <SDL3/SDL_audio.h>
 #include <SDL3/SDL_gamepad.h>
@@ -2181,6 +2187,216 @@ class OptionsDialog final : public rex::ui::DialogBase {
 };
 
 // ---------------------------------------------------------------------------------------------
+// Achievements
+//
+// The list My NCAA > EA Sports Extras > Achievements opens (the console's own screen there) and F7.
+// The SDK has a list on F7 too, which this replaces: that one lets the game behind it have the
+// controller, and has neither the icons nor a way to close it from one.
+
+constexpr char kAchievementsOverlay[] = "achievement_list";
+
+class AchievementsDialog final : public rex::ui::DialogBase {
+ public:
+  explicit AchievementsDialog(rex::ui::IUISystem& ui) : ui_(ui) {}
+
+  ~AchievementsDialog() override {
+    if (ImGui::GetCurrentContext()) {
+      for (auto& [id, icon] : icons_) {
+        if (icon) {
+          ImGui::UnregisterUserTexture(icon.get());
+        }
+      }
+    }
+  }
+
+  void OnShow() override {
+    settle_ = kSettleFrames;
+    to_top_ = true;
+    list_.clear();
+    rex::kernel::TitleRuntime* title = rex::kernel::GetProcessRuntime();
+    if (!title || !title->IsLoaded()) {
+      return;
+    }
+    const auto& achievements = title->GetAchievementManager();
+    list_ = achievements.ListAchievements();
+    for (rex::Achievement& entry : list_) {
+      entry.unlocked = achievements.IsUnlocked(entry.id);
+    }
+  }
+
+  bool Draw(ImGuiIO& io) override {
+    FeedGamepads(io);
+    LoadIcons();
+    const float scale = ApplyUiScale(io);
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
+                            ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(std::min(560 * scale, io.DisplaySize.x - 16),
+                                    std::min(440 * scale, io.DisplaySize.y - 16)),
+                             ImGuiCond_Always);
+    // Nothing to choose here, so every way out of a menu closes it, once the press that opened it
+    // is over. Start not with Back held: Back + Start opens Options.
+    static constexpr ImGuiKey kClose[] = {ImGuiKey_GamepadFaceDown, ImGuiKey_GamepadFaceRight,
+                                          ImGuiKey_GamepadStart,    ImGuiKey_Escape,
+                                          ImGuiKey_Enter,           ImGuiKey_Space,
+                                          ImGuiKey_Backspace};
+    bool open = true;
+    bool held = false;
+    for (ImGuiKey key : kClose) {
+      held = held || ImGui::IsKeyDown(key);
+      open = open && (settle_ > 0 || !ImGui::IsKeyPressed(key, false) ||
+                      ImGui::IsKeyDown(ImGuiKey_GamepadBack) || io.KeyAlt);
+    }
+    settle_ = !settle_ ? 0 : held ? kSettleFrames : settle_ - 1;
+    if (ImGui::Begin("Achievements##ncaabb10", &open,
+                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove |
+                         ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoNav)) {
+      int unlocked = 0;
+      uint32_t earned = 0, total = 0;
+      for (const rex::Achievement& entry : list_) {
+        total += entry.gamerscore;
+        if (entry.unlocked) {
+          ++unlocked;
+          earned += entry.gamerscore;
+        }
+      }
+      if (list_.empty()) {
+        ImGui::TextUnformatted("The game has not loaded its achievements yet.");
+      } else {
+        ImGui::Text("%d of %d unlocked, %u of %u G", unlocked, static_cast<int>(list_.size()),
+                    earned, total);
+      }
+      ImGui::Separator();
+      const float footer = ImGui::GetStyle().ItemSpacing.y * 2 + ImGui::GetTextLineHeightWithSpacing();
+      ImGui::BeginChild("##list", ImVec2(0, -footer), ImGuiChildFlags_None, ImGuiWindowFlags_NoNav);
+      if (to_top_) {
+        ImGui::SetScrollY(0);  // ImGui keeps the position from the last time.
+        to_top_ = false;
+      } else {
+        Scroll(io, scale);
+      }
+      for (const rex::Achievement& entry : list_) {
+        DrawEntry(entry, scale);
+      }
+      ImGui::EndChild();
+      ImGui::Separator();
+      ImGui::TextDisabled("D-pad, stick or arrow keys to scroll, %s or Esc to close.",
+                          GetPadLabels().back.c_str());
+    }
+    ImGui::End();
+    if (!open) {
+      // Through the registry, as Options does: a self-close keeps the game's input blocked.
+      ui_.ShowOverlay(kAchievementsOverlay, false);
+    }
+    return true;
+  }
+
+  bool WantsExclusiveInput() const override { return true; }
+
+ private:
+  // The list has nothing to focus, so the D-pad, the stick and the arrow keys scroll it directly,
+  // and a page at a time with the shoulder buttons. The mouse wheel and the bar work as usual.
+  void Scroll(const ImGuiIO& io, float scale) {
+    const auto down = [](std::initializer_list<ImGuiKey> keys) {
+      return std::ranges::any_of(keys, [](ImGuiKey key) { return ImGui::IsKeyDown(key); });
+    };
+    float by = 0;
+    if (down({ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadLStickDown, ImGuiKey_DownArrow})) {
+      by += 420 * scale * io.DeltaTime;
+    }
+    if (down({ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadLStickUp, ImGuiKey_UpArrow})) {
+      by -= 420 * scale * io.DeltaTime;
+    }
+    const float page = ImGui::GetWindowHeight() * 0.9f;
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_PageDown)) {
+      by += page;
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_PageUp)) {
+      by -= page;
+    }
+    if (by == 0) {
+      return;
+    }
+    // ImGui rounds the position to whole pixels; keep the rest, or a short frame moves nothing.
+    if (std::abs(scroll_ - ImGui::GetScrollY()) > 1) {
+      scroll_ = ImGui::GetScrollY();
+    }
+    scroll_ = std::clamp(scroll_ + by, 0.0f, ImGui::GetScrollMaxY());
+    ImGui::SetScrollY(scroll_);
+  }
+
+  void DrawEntry(const rex::Achievement& entry, float scale) {
+    ImGui::PushID(static_cast<int>(entry.id));
+    const ImVec2 size(48 * scale, 48 * scale);
+    const auto icon = icons_.find(entry.image_id);
+    if (icon != icons_.end() && icon->second) {
+      const float tint = entry.unlocked ? 1.0f : 0.35f;
+      ImGui::ImageWithBg(icon->second->GetTexRef(), size, ImVec2(0, 0), ImVec2(1, 1),
+                         ImVec4(0, 0, 0, 0), ImVec4(tint, tint, tint, 1));
+    } else {
+      ImGui::Dummy(size);
+    }
+    ImGui::SameLine();
+    ImGui::BeginGroup();
+    if (entry.unlocked) {
+      ImGui::TextUnformatted(entry.label.c_str());
+      ImGui::TextDisabled("%u G, unlocked", entry.gamerscore);
+    } else {
+      ImGui::TextDisabled("%s", entry.label.c_str());
+      ImGui::TextDisabled("%u G, locked", entry.gamerscore);
+    }
+    ImGui::TextWrapped("%s", entry.GetDescription().c_str());
+    ImGui::EndGroup();
+    ImGui::Separator();
+    ImGui::PopID();
+  }
+
+  // The icons are PNG images in the game's executable. Called from Draw, the first time with a list:
+  // registering a texture needs ImGui's context, which is not there in OnShow.
+  void LoadIcons() {
+    rex::kernel::TitleRuntime* title = rex::kernel::GetProcessRuntime();
+    if (list_.empty() || !icons_.empty() || !title || !title->IsLoaded()) {
+      return;
+    }
+    const auto database = title->GetTitleXDBF();
+    if (!database || !database->IsValid()) {
+      return;
+    }
+    for (const rex::Achievement& entry : list_) {
+      auto& icon = icons_[entry.image_id];
+      const auto png = database->GetEntry(rex::filesystem::XDBFSection::kImage, entry.image_id);
+      if (icon || !png) {
+        continue;
+      }
+      SDL_Surface* loaded = SDL_LoadPNG_IO(SDL_IOFromConstMem(png.buffer, png.size), true);
+      SDL_Surface* image = loaded ? SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_RGBA32) : nullptr;
+      if (image) {
+        icon = std::make_unique<ImTextureData>();
+        icon->Create(ImTextureFormat_RGBA32, image->w, image->h);
+        for (int y = 0; y < image->h; ++y) {
+          std::memcpy(icon->GetPixelsAt(0, y),
+                      static_cast<const uint8_t*>(image->pixels) + size_t(y) * image->pitch,
+                      size_t(image->w) * 4);
+        }
+        icon->UseColors = true;
+        ImGui::RegisterUserTexture(icon.get());
+      }
+      SDL_DestroySurface(image);
+      SDL_DestroySurface(loaded);
+    }
+  }
+
+  rex::ui::IUISystem& ui_;
+  std::vector<rex::Achievement> list_;
+  std::map<uint32_t, std::unique_ptr<ImTextureData>> icons_;  // By image; null when it has none.
+  float scroll_ = 0;
+  bool to_top_ = false;
+  // Frames left until a button closes the list. The A that chose the menu item is still held when
+  // it opens, and ImGui hears of it a frame late: it counts down only while every button is up.
+  static constexpr int kSettleFrames = 4;
+  int settle_ = 0;
+};
+
+// ---------------------------------------------------------------------------------------------
 // Fullscreen hotkeys: overlays that never show. Their binds (ui.bind.fullscreen = F11,
 // ui.bind.fullscreen_alt = Alt+Enter) go through the same bind table as F1 and F4, and OnToggle
 // flips ui.fullscreen instead of showing a window.
@@ -3047,10 +3263,18 @@ void InstallUI(rex::app::TitleApp& app) {
   g_graphics = &app.GetGraphics();
   rex::ui::IUISystem& ui = app.GetUI();
   g_ui = &ui;
+  // F7 opens our own list of achievements (AchievementsDialog), not the SDK's.
+  if (g_registry && g_registry->Find("ui.bind.achievements")) {
+    (void)g_registry->SetText(rex::SettingLayer::kTitle, "ui.bind.achievements", "");
+  }
   static constexpr rex::ui::OverlayConfig kOverlays[] = {
       {"options", {rex::VirtualKey::kF1, rex::KeyModifiers::kNone},
        [](rex::ui::IUISystem& ui) -> std::unique_ptr<rex::ui::IDialog> {
          return std::make_unique<OptionsDialog>(ui);
+       }},
+      {kAchievementsOverlay, {rex::VirtualKey::kF7, rex::KeyModifiers::kNone},
+       [](rex::ui::IUISystem& ui) -> std::unique_ptr<rex::ui::IDialog> {
+         return std::make_unique<AchievementsDialog>(ui);
        }},
       {"fullscreen", {rex::VirtualKey::kF11, rex::KeyModifiers::kNone}, &CreateFullscreenToggle},
       {"fullscreen_alt", {rex::VirtualKey::kReturn, rex::KeyModifiers::kAlt}, &CreateFullscreenToggle},
@@ -3149,3 +3373,12 @@ bool RunLauncher(rex::app::TitleApp& app) {
 }
 
 }  // namespace ncaabb10::frontend
+
+// XamShowAchievementsUI(u32 user), My NCAA > EA Sports Extras > Achievements: the console's own
+// achievements screen. The SDK's export does nothing.
+REX_HOOK_RAW(__imp__XamShowAchievementsUI) {
+  if (rex::ui::IUISystem* ui = ncaabb10::frontend::g_ui) {
+    ui->PostTask([ui] { ui->ShowOverlay(ncaabb10::frontend::kAchievementsOverlay, true); });
+  }
+  ctx.r3.u64 = 0;  // ERROR_SUCCESS
+}
