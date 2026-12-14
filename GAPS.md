@@ -612,23 +612,28 @@ Worked on 2026-11-25; items 13-16 are done.
       - Each save, the autosave too, gets a new folder (`DYNASTY_0 <UTC time>`) and the old one is
         removed.
     - **Fixed since (2026-12-13):** a "LOADING" box under the bottom ticker stayed on every
-      screen for the rest of the session in most boots. It is the shootaround's status box, which
+      screen for the rest of the session in some boots. It is the shootaround's status box, which
       should change to "PRESS START FOR MENU" when the front end has loaded and go away on the
       menu. The game's bootflow UI handler (`sub_828AD200`) shows the box on message 12 (the
       shootaround starts while the front end load is flagged as running) and ends it on message 13
       (the load is done), but message 13 does nothing unless the box is already up, and nothing
       orders the two. When the load finishes first, 13 is dropped and 12 puts up a box nobody
-      takes down. Pressing START on the "Loading team and player data" screen, or slow runs (heavy
-      logging), made it happen every time; a normal boot lost the race some of the time.
+      takes down. Boots go either way: 12 about 120 ms before 13, or 13 about 10 ms before 12.
+      What tips it is not known. An early START press was suspected at first and is not it: boots
+      with and without one have had both orders.
       `src/bootflow_fix.cpp` remembers a 13 that found no box and sends it again right after 12,
       the order the handler expects; the log says `bootflow loading box shown after the load
-      completed` when it does. `NCAABB10_BOOTFLOW_FIX=0` turns it off. Checked: START on the
-      loading screen, a normal boot, the menus and the Dynasty hub, no box. The cache and online
-      leads were wrong: the `FileCopier` thread ends at once because its copy list is empty, which
-      is the game's normal path.
+      completed` when it does. `NCAABB10_BOOTFLOW_FIX=0` turns it off. Checked with both orders:
+      the menus and the Dynasty hub, no box. The cache and online leads were wrong: the
+      `FileCopier` thread ends at once because its copy list is empty, which is the game's normal
+      path.
+    - **Fixed since (2026-12-14):** the Load screen's heading read "NCAA BASKETBALL 10 PROFILE" over
+      a list of exactly two Dynasty saves. A bug in the game's own menu script (`updateListDone` in
+      `saveload/load.big`): with more than one file it asks the row control which row is selected
+      before it fills it, gets nothing, and looks up the name of an undefined save type, which the
+      game reads as 0, the profile. Moving the highlight corrects it only with more than two files.
+      `src/save_list_fix.cpp` answers an undefined type with the first save's type. Only the heading
+      was wrong; loading always used the right save. Checked with two saves: "MY DYNASTY".
     - **Open:**
-      - The load list's heading read "MY DYNASTY" with one Dynasty save and "NCAA BASKETBALL 10
-        PROFILE" with two. The save headers hold the right names, and the text is not in the save
-        data. Cosmetic; the cause is not found.
       - The first ESPN.com story after the first load showed a black picture; later stories and a
         second session's first story had theirs.

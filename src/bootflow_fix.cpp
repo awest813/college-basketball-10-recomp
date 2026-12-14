@@ -7,12 +7,11 @@
 //   13  the load is done: if this+29 is set it clears it and either removes the box or changes it
 //       to TXT_PRESS_START_FOR_GAME_MENU, then sends PostBootflowLoadComplete. If this+29 is not
 //       set it does nothing at all.
-// Message 13 comes from the load-complete state (sub_829123E0), message 12 from another thread's
-// flow (sub_8296B338 mode 4), and nothing orders them. On the console the front end load always
-// lost the race; here it can win, for instance when a button is pressed on the "Loading team and
-// player data" screen or when the game runs slowly with heavy logging. Then 13 finds no box and is
-// dropped, 12 puts the box up afterwards, and it reads LOADING on every screen until the game is
-// closed (the menus work: only the box is wrong).
+// Message 13 comes from the load-complete state (sub_829123E0), message 12 from the mode change into
+// the shootaround (sub_8296B338, mode 4). Both run on the same thread, but nothing orders them: it
+// depends on which load ends first. Usually 12 comes about 120 ms before 13; some boots have 13
+// about 10 ms before 12. Then 13 finds no box and is dropped, 12 puts the box up afterwards, and it
+// reads LOADING on every screen until the game is closed (the menus work: only the box is wrong).
 //
 // The hook remembers a 13 that found no box and, when 12 then puts the box up, sends 13 again, so
 // the handler sees the order it was written for. Message 7 (BootflowEnd, sent as the front end
