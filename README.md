@@ -231,7 +231,7 @@ an extracted folder.
 
 ## Patched SDK (recommended for Release)
 
-Sixteen patches fix SDK 0.11.0 bugs, cut this game's cost, or add what it needs:
+Seventeen patches fix SDK 0.11.0 bugs, cut this game's cost, or add what it needs:
 
 - `patches/rexglue-sdk-0.11.0-texture-watch-race.patch`: the texture cache could stop watching a
   texture the CPU was still filling, leaving the broadcast text (score bar, lineups, rankings)
@@ -300,6 +300,9 @@ Sixteen patches fix SDK 0.11.0 bugs, cut this game's cost, or add what it needs:
   set instead of copying the stencil. Adapted from NCAA BB Forever.
 - `patches/rexglue-sdk-0.11.0-content-aggregate-common.patch`: a title that asked for the content
   of no profile (xuid 0) got each item, such as a save, twice. Adapted from NCAA BB Forever.
+- `patches/rexglue-sdk-0.11.0-manifest-stamp.patch`: code generation rewrote
+  `ncaabb10_manifest.toml` even when nothing in it changed, so every build ran it and CMake again.
+  Adapted from NCAA BB Forever.
 
 `tools\setup_sdk.cmd [jobs] [release|debug|relwithdebinfo|all]` sets them up beside this folder.
 It skips any step that is already done, so after a failure fix the cause and run it again:
@@ -617,6 +620,7 @@ a `ui:` press takes the game about 0.2 s to deliver, so leave at least that betw
   and the runtime this port stands on.
 - [NCAA BB Forever](https://github.com/dcmpbass/ncaabb_forever) by dcmpbass and contributors, an
   independent Linux port of the same game (copyright (c) 2026 dcmpbass and ncaabb_forever
-  contributors). Three of the SDK patches above are adapted from its `sdk-patches/`
+  contributors). Four of the SDK patches above are adapted from its `sdk-patches/`
   (0001, 0002 and 0003, under the SDK's BSD 3-Clause license): `physical-view-read`,
-  `vulkan-stencil-bit` and `content-aggregate-common`. None of its decompiled source is used here.
+  `vulkan-stencil-bit`, `content-aggregate-common` and `manifest-stamp`. None of its
+  decompiled source is used here.

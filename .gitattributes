@@ -1,6 +1,6 @@
 *.patch text eol=lf
 *.sh text eol=lf
-# Codegen rewrites the manifest with LF line endings on every build.
+# Codegen writes the manifest with LF line endings when the SDK version in it changes.
 ncaabb10_manifest.toml text eol=lf
 # cmd mishandles labels and goto in files with LF line endings.
 *.cmd text eol=crlf
