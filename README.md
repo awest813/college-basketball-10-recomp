@@ -251,7 +251,8 @@ Sixteen patches fix SDK 0.11.0 bugs, cut this game's cost, or add what it needs:
 - `patches/rexglue-sdk-0.11.0-dcbz-cache-block.patch`: the generated code for `dcbz` cleared 32
   bytes, but the Xenon cache block is 128 bytes and every `dcbz` in this game sits in a clear loop
   that steps 128 bytes (its memset among them), so 96 of every 128 bytes stayed uncleared
-  (upstream issue #627, still open). Changes code generation, so the game build regenerates.
+  (upstream issue #627, fixed after 0.11.0 in `d8dbcd56`). Changes code generation, so the game
+  build regenerates.
 - `patches/rexglue-sdk-0.11.0-quiet-file-probes.patch`: every file the game looks for and does
   not find (about 70 optional `.db` and `dirinfo` files per load) was logged as a warning,
   burying real ones. Not found now logs at debug level; other failed opens still warn. A path on a
@@ -331,11 +332,10 @@ during the intro, where 0.11.0 holds 60, and it had more long hitches over a 20 
 the guest page state of the buffer); set `NCAABB10_TRACE_PHYS=1` to also log physical allocations
 and frees.
 
-A normal run logs no errors. The warnings left, all harmless: five `NtCreateFile failed
-path='GAME:\dirinfo*' -> 0xc0000022` (the game asks to create these on the disc, which is read
-only, and carries on), one `unimplemented: XLiveBaseUnk58046` (an Xbox Live call that the SDK
-answers with success) and the occasional read over 50 ms that `src/diagnostics.cpp` reports. Each
-game load also frees six small buffers twice in a row (from `826C066C`); the project's
+A normal run on the patched SDK logs no errors and one harmless warning, `unimplemented:
+XLiveBaseUnk58046` (an Xbox Live call that the SDK answers with success); opening an online menu
+adds `XNetUnregisterKey stub`. The stock SDK also warns about files the game looks for and does not
+find. Each game load also frees six small buffers twice in a row (from `826C066C`); the project's
 `MmFreePhysicalMemory` hook skips a free of memory that is not allocated, which the SDK would refuse
 anyway, and logs it at debug level instead of the SDK's two errors per free.
 

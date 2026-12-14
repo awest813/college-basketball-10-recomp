@@ -7,8 +7,8 @@ What already holds:
 - A full Play Now game plays to the post-game menu at about 58 fps.
 - Saves, profile and Dynasty load work.
 - Both platforms build with 0 warnings.
-- The eleven patch files apply to a clean v0.11.0 and produce exactly the `ncaabb10-fixes`
-  branch.
+- The patch files in `patches/` apply to a clean v0.11.0 and produce exactly the `ncaabb10-fixes`
+  branch (checked after each patch is added).
 - The working tree is clean.
 
 ## 1. Before sharing a build with anyone
@@ -140,8 +140,8 @@ Worked on 2026-11-25; items 13-16 are done.
     - **`no mount covers`:** logged at debug level now, through the quiet-file-probes patch.
     - **Delete on close:** also at debug level now.
     - **The misleading "opening it for read" warning:** gone.
-    - **Still there:** five honest `NtCreateFile ... 0xc0000022` warnings for the `dirinfo` probes
-      and the `XLiveBaseUnk58046` stub. The README lists them.
+    - **Still there:** one warning, the `XLiveBaseUnk58046` stub. The five for the `dirinfo` files
+      are at debug level since the quiet-read-only-creates patch.
 15. **Linux "Open game folder": done.**
     - It now uses `SDL_OpenURL` with a percent-encoded `file://` URL, with no shell and any
       folder name.
@@ -171,8 +171,14 @@ Worked on 2026-11-25; items 13-16 are done.
     - Nothing asserts results. For example, there's no check that every bad test ISO is rejected,
       or that a scripted boot reaches the main menu within N seconds.
 20. **The fixes are not upstream.**
-    - Six of the seven SDK fixes exist only as patches here (the texture-watch race was fixed
-      upstream independently). The dcbz bug is upstream issue #627, still open.
+    - None of these patches was sent upstream, but by ReXGlue 0.15.0 (2026-12-13, 360 commits after
+      0.11.0) five of the bugs were fixed there too: the texture-watch race (`36cd208e`), dcbz
+      (`d8dbcd56`), the Vulkan stencil bits (`7226fa5`), the physical heap race (`971e765`) and the
+      event handoff (`8585745`).
+    - **Open:** moving to 0.15.0. It would drop those five patches and has more GPU fixes and speed
+      work. It breaks the module API, and it ends a submission without waiting for pipelines
+      (`55b0e8c`, `a76ac54`), so `src/pose_redraw.cpp` would need another way to know when the
+      picture can be drawn.
     - The nightly's boot stall from its critical-section handoff (`1a8d4199`, `ccc231e9`) is
       unreported.
     - Until these land, the port is pinned to SDK 0.11.0.
