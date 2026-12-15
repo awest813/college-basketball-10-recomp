@@ -399,7 +399,6 @@ std::string PendingLabels() {
   static const std::map<std::string, std::string> kLabels = {
       {"gpu.resolution_scale_x", "Render resolution"},
       {"gpu.resolution_scale_y", "Render resolution"},
-      {"gpu.xenos.swap_post_effect", "Anti-aliasing"},
       {"gpu.d3d12.render_target_path", "Render path"},
       {"gpu.vulkan.render_target_path", "Render path"},
       {"kernel.gamertag", "Player name"},
@@ -1694,8 +1693,9 @@ class OptionsDialog final : public rex::ui::DialogBase {
                               "change takes a few seconds longer while the shaders are rebuilt.");
         static const char* const aa_labels[] = {"Off", "FXAA", "FXAA, stronger"};
         static const char* const aa_values[] = {"none", "fxaa", "fxaa_extreme"};
-        Combo("Anti-aliasing *", "gpu.xenos.swap_post_effect", aa_labels, aa_values);
-        ImGui::SetItemTooltip("Smooths jagged edges on the final picture. No measurable cost.");
+        Combo("Anti-aliasing", "gpu.xenos.swap_post_effect", aa_labels, aa_values);
+        ImGui::SetItemTooltip("Smooths jagged edges on the final picture. Applies at once; no\n"
+                              "measurable cost.");
         IntPercentSlider("Sharpening", "gpu.xenos.present_sharpness",
                          "Sharpens the picture as it is scaled to the window (AMD FidelityFX\n"
                          "CAS), so 720p looks less soft on a 1080p or larger display. Off scales\n"

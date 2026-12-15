@@ -166,7 +166,7 @@ Worked on 2026-11-25; items 13-16 are done.
 
 18. **The work exists only on this disk: mostly done.**
     - The project is on GitHub.
-    - The SDK branch `ncaabb10-fixes` still has no remote. Its twenty-one patches are in `patches/`,
+    - The SDK branch `ncaabb10-fixes` still has no remote. Its twenty-two patches are in `patches/`,
       and `tools/setup_sdk.cmd` / `.sh` rebuild the branch's source from them on a clean
       v0.11.0.
 19. **There's no regression suite or CI.**
@@ -235,7 +235,7 @@ Worked on 2026-11-25; items 13-16 are done.
         ("Restart to apply: Anti-aliasing.") with **Restart now**, which goes straight back
         into the game. Render resolution and anti-aliasing take a change at once in the
         settings but use it only from the next start, the launcher included; the list covers
-        those too.
+        those too. (Anti-aliasing applies at once since item 37.)
       - Nothing undid a bad combination of options. **Reset all...** empties the options file
         (keeping the game folder and the player name) and restarts.
       - In game, Restart, Reset and Quit ask first, with the cursor on Cancel; B cancels, and
@@ -769,3 +769,25 @@ Worked on 2026-11-25; items 13-16 are done.
       scratch buffer. Later starts take them from the driver's cache.
     - Linux (WSL, software Vulkan): builds with 0 warnings, fills a new cache with the Vulkan
       list, and reaches the title. Not played further there.
+
+37. **Post-processing audit (2026-12-15).** Windows, A750, Direct3D 12, Release. The path from the
+    game's frame to the window: the gamma ramp (a compute pass), FXAA when on (another), then the
+    picture scaled to the window, with sharpening by default.
+    - **Read and checked:**
+      - The game presents 8_8_8_8 at 1280x720 (a temporary log at the swap, not kept), so the
+        256 entry gamma table applies, and the frame is 8 bit before scaling. Sharpening takes
+        the place of dithering, but there are no extra bits to dither here: nothing lost.
+      - The sharpening shader against AMD's CAS scaling filter: the same taps, lobe, contrast
+        thinning and weights.
+      - Both renderers create the FXAA pipelines at start and the FXAA input texture when first
+        needed, so the effect can change between frames.
+    - **Fixed:** Options > Anti-aliasing waited for a restart (marked *): the SDK read the setting
+      once, at start. SDK patch `swap-effect-live` reads it at every swap, as the sharpening is.
+      The Options label loses its * and its place in the restart list. Also drops a Direct3D 12
+      swap call whose result was unused.
+    - **Checked:** a CPU game, paused (a still picture). FXAA on in Options: edge contrast down
+      9% on the next shot, while two shots without a change differed by 0.02 of 255; FXAA off
+      again: back to the first shot's edge contrast (19.61 against 19.57). The log
+      recorded the option set to `fxaa`, then `none`; no errors. 22 patches rebuild the SDK
+      branch's tree exactly.
+    - Not built on Linux after this change; it touches no Vulkan or platform code.

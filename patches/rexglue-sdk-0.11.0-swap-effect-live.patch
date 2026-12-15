@@ -1,0 +1,157 @@
+diff --git a/src/gpu/xenos/command_processor.cpp b/src/gpu/xenos/command_processor.cpp
+index a581d618..f74c986a 100644
+--- a/src/gpu/xenos/command_processor.cpp
++++ b/src/gpu/xenos/command_processor.cpp
+@@ -16,6 +16,7 @@
+ #include <cinttypes>
+ #include <cmath>
+ #include <cstring>
++#include <string>
+ #include <string_view>
+ 
+ #include <format>
+@@ -37,6 +38,7 @@
+ #include <rex/math.h>
+ #include <rex/memory.h>
+ #include <rex/memory/stream.h>
++#include <rex/string/text.h>
+ #include <rex/utility.h>
+ #include <rex/platform/sync.h>
+ 
+@@ -270,12 +272,26 @@ const XenosSettings& CommandProcessor::GetXenosSettings() const {
+   return *graphics_system_;
+ }
+ 
+-void CommandProcessor::SetDesiredSwapPostEffect(SwapPostEffect swap_post_effect) {
+-  if (swap_post_effect_desired_ == swap_post_effect) {
+-    return;
++CommandProcessor::SwapPostEffect CommandProcessor::ParseSwapPostEffect(
++    std::string_view effect_name) {
++  std::string lowered = rex::string::utf8_lower_ascii(effect_name);
++  std::ranges::replace(lowered, '-', '_');
++  if (lowered == "fxaa") {
++    return SwapPostEffect::kFXAA;
++  }
++  if (lowered == "fxaa_extreme" || lowered == "extreme") {
++    return SwapPostEffect::kFXAAExtreme;
++  }
++  return SwapPostEffect::kNone;
++}
++
++CommandProcessor::SwapPostEffect CommandProcessor::GetActualSwapPostEffect() const {
++  // The swap reads it rather than a copy taken at start, so the effect changes with the setting
++  // (an options list) without a restart. A short string copy, once a frame.
++  if (!graphics_system_) {
++    return SwapPostEffect::kNone;
+   }
+-  swap_post_effect_desired_ = swap_post_effect;
+-  CallInThread([this, swap_post_effect]() { swap_post_effect_actual_ = swap_post_effect; });
++  return ParseSwapPostEffect(GetXenosSettings().swap_post_effect.Get());
+ }
+ 
+ void CommandProcessor::WorkerThreadMain() {
+diff --git a/src/gpu/xenos/command_processor.h b/src/gpu/xenos/command_processor.h
+index 49e5819e..c8b8a142 100644
+--- a/src/gpu/xenos/command_processor.h
++++ b/src/gpu/xenos/command_processor.h
+@@ -19,6 +19,7 @@
+ #include <queue>
+ #include <thread>
+ #include <string>
++#include <string_view>
+ #include <unordered_map>
+ #include <vector>
+ 
+@@ -117,7 +118,8 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
+   virtual void InvalidateGPUMemory();
+ 
+   // "Desired" is for the external thread managing the post processing effect.
+-  void SetDesiredSwapPostEffect(SwapPostEffect swap_post_effect);
++  /** The effect a gpu.xenos.swap_post_effect value names; unknown names are kNone. */
++  static SwapPostEffect ParseSwapPostEffect(std::string_view effect_name);
+   /**
+    * Issues a swap. The front buffer may be a texture written by the CPU, not a resolve destination.
+    */
+@@ -361,7 +363,8 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
+                          IndexBuffer* index_buffer_info, bool major_mode_explicit) = 0;
+   virtual bool IssueCopy() = 0;
+ 
+-  SwapPostEffect GetActualSwapPostEffect() const { return swap_post_effect_actual_; }
++  /** Reads gpu.xenos.swap_post_effect, on every swap, so a change shows on the next frame. */
++  SwapPostEffect GetActualSwapPostEffect() const;
+ 
+   ReadbackResolveMode GetReadbackResolveMode(bool legacy_readback_resolve_enabled) const;
+   bool IsReadbackMemexportEnabled() const;
+@@ -404,9 +407,6 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
+   Shader* active_vertex_shader_ = nullptr;
+   Shader* active_pixel_shader_ = nullptr;
+ 
+-  SwapPostEffect swap_post_effect_desired_ = SwapPostEffect::kNone;
+-  SwapPostEffect swap_post_effect_actual_ = SwapPostEffect::kNone;
+-
+   const Setting<bool>* driver_readback_memexport_ = nullptr;
+ 
+  private:
+diff --git a/src/gpu/xenos/d3d12/command_processor.cpp b/src/gpu/xenos/d3d12/command_processor.cpp
+index 4dd76dd5..b9cca8fd 100644
+--- a/src/gpu/xenos/d3d12/command_processor.cpp
++++ b/src/gpu/xenos/d3d12/command_processor.cpp
+@@ -1999,8 +1999,6 @@ void D3D12CommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32
+         D3D12_RESOURCE_STATES apply_gamma_dest_initial_state =
+             use_fxaa ? D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
+                      : gpu::d3d12::D3D12Presenter::kGuestOutputInternalState;
+-        static_cast<gpu::d3d12::D3D12Presenter::D3D12GuestOutputRefreshContext&>(context)
+-            .GetResourceUAVCapable();
+         PushTransitionBarrier(apply_gamma_dest, apply_gamma_dest_initial_state,
+                               D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+         // apply_gamma_dest must return to apply_gamma_dest_initial_state on every failure path.
+diff --git a/src/gpu/xenos/xenos_graphics_driver_base.cpp b/src/gpu/xenos/xenos_graphics_driver_base.cpp
+index 6eec1a42..73f10a76 100644
+--- a/src/gpu/xenos/xenos_graphics_driver_base.cpp
++++ b/src/gpu/xenos/xenos_graphics_driver_base.cpp
+@@ -36,21 +36,6 @@
+ #include "gpu/xenos/host/immediate_drawer.h"
+ #include "gpu/xenos/host/presenter.h"
+ 
+-namespace {
+-
+-rex::gpu::CommandProcessor::SwapPostEffect ParseSwapPostEffect(const std::string& effect_name) {
+-  std::string lowered = rex::string::utf8_lower_ascii(effect_name);
+-  std::ranges::replace(lowered, '-', '_');
+-  if (lowered == "fxaa") {
+-    return rex::gpu::CommandProcessor::SwapPostEffect::kFXAA;
+-  }
+-  if (lowered == "fxaa_extreme" || lowered == "extreme") {
+-    return rex::gpu::CommandProcessor::SwapPostEffect::kFXAAExtreme;
+-  }
+-  return rex::gpu::CommandProcessor::SwapPostEffect::kNone;
+-}
+-}  // namespace
+-
+ namespace rex::gpu {
+ 
+ XenosGraphicsDriverBase::XenosGraphicsDriverBase() : vsync_worker_running_(false) {}
+@@ -158,7 +143,6 @@ Result<void> XenosGraphicsDriverBase::AttachTitle(const TitleInfo& info, IPhysic
+     REXGPU_ERROR("Unable to initialize command processor");
+     return Err(ErrorCategory::kRuntime, "Unable to initialize command processor");
+   }
+-  command_processor_->SetDesiredSwapPostEffect(ParseSwapPostEffect(swap_post_effect.Get()));
+ 
+   vsync_worker_running_ = true;
+   auto thread = guest_interrupts_->StartHostThread("GPU VSync", [this](const std::stop_token&) {
+diff --git a/src/gpu/xenos/xenos_settings.h b/src/gpu/xenos/xenos_settings.h
+index ba1aa218..f94d5fd7 100644
+--- a/src/gpu/xenos/xenos_settings.h
++++ b/src/gpu/xenos/xenos_settings.h
+@@ -39,8 +39,9 @@ class XenosSettings : public SettingOwner {
+               "Fake sample count for occlusion queries", Range{1, 100000});
+   REX_SETTING(bool, allow_invalid_fetch_constants, false, "Allow invalid fetch constants");
+   REX_SETTING(std::string, dump_shaders, "", "Path to dump shaders to");
+-  REX_SETTING(std::string, swap_post_effect, "none", "Swap post effect",
+-              Allowed("none", "fxaa", "fxaa_extreme"), kRestart);
++  REX_SETTING(std::string, swap_post_effect, "none",
++              "Anti-aliasing of the final picture (FXAA); read every frame",
++              Allowed("none", "fxaa", "fxaa_extreme"));
+   REX_SETTING(bool, store_shaders, true,
+               "Keep compiled shaders on disk and load them on later runs to avoid stutter");
+   REX_SETTING(bool, mrt_edram_used_range_clamp_to_min, true,

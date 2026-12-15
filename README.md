@@ -232,7 +232,7 @@ an extracted folder.
 
 ## Patched SDK (recommended for Release)
 
-Twenty-one patches fix SDK 0.11.0 bugs, cut this game's cost, or add what it needs:
+Twenty-two patches fix SDK 0.11.0 bugs, cut this game's cost, or add what it needs:
 
 - `patches/rexglue-sdk-0.11.0-texture-watch-race.patch`: the texture cache could stop watching a
   texture the CPU was still filling, leaving the broadcast text (score bar, lineups, rankings)
@@ -317,6 +317,9 @@ Twenty-one patches fix SDK 0.11.0 bugs, cut this game's cost, or add what it nee
   game's vblank every millisecond, so it paced itself at 60.7 fps. A new setting,
   `gpu.xenos.unlock_vblank_without_vsync` (on by default, as before), keeps the 60 Hz vblank when
   off. A GPU wait cut short by closing the game no longer logs an error (one new SDK unit test).
+- `patches/rexglue-sdk-0.11.0-swap-effect-live.patch`: anti-aliasing (`gpu.xenos.swap_post_effect`,
+  FXAA) was read once at start, so a change in Options waited for a restart. The swap now reads it
+  every frame, as it does the sharpening.
 
 `tools\setup_sdk.cmd [jobs] [release|debug|relwithdebinfo|all]` sets them up beside this folder.
 It skips any step that is already done, so after a failure fix the cause and run it again:
@@ -508,7 +511,7 @@ override them) matter as well:
   options file are not touched.
 - Render resolution 2x (1440p) held 60 fps in game on the A750 and 3x (2160p) about 40; the first
   start after a change spends a second or two rebuilding pipelines. FXAA (Options, Anti-aliasing)
-  costs no measurable fps. Neither does Sharpening (`gpu.xenos.present_sharpness`, 50% by
+  costs no measurable fps and applies at once. Neither does Sharpening (`gpu.xenos.present_sharpness`, 50% by
   default): contrast adaptive sharpening as the 720p picture is scaled to the window, where the SDK
   scaled it plain bilinear and a 1080p display looked soft (SDK patch `cas-sharpening`). It
   applies at once; 0 is Off, the old bilinear. Every run, at any setting, drops to a steady 30 fps for about 30 s of
