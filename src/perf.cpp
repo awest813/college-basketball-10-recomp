@@ -340,9 +340,37 @@ REX_HOOK_RAW(__imp__KeDelayExecutionThread) {
   CallOriginal(original, ctx, base);
 }
 
+namespace {
+// Logs a frame of over 100 ms that comes after at least 2 s of steady 60 fps (no frame over
+// 25 ms), with or without NCAABB10_PERF, so a freeze someone sees in play can be found in the log
+// by its time. The 5 s perf lines show only each window's worst frame, and one 861 ms frame in play
+// went by in them as "1 frame over 33.4 ms". Loads, menus and the 30 fps cinematics never have 2 s
+// of steady 60 fps before a long frame, so they do not log. Only the presenting thread calls this.
+void NoteStall() {
+  constexpr double kStallMs = 100.0, kSteadyMs = 25.0;
+  constexpr auto kSteadyFor = std::chrono::seconds(2);
+  static Clock::time_point last{}, steady_since{};
+  const auto now = Clock::now();
+  if (last != Clock::time_point{}) {
+    const double ms = std::chrono::duration<double, std::milli>(now - last).count();
+    if (ms > kStallMs && last - steady_since >= kSteadyFor) {
+      REXLOG_INFO("ncaabb10: a {:.0f} ms frame after {:.0f} s at a steady 60 fps", ms,
+                  std::chrono::duration<double>(last - steady_since).count());
+    }
+    if (ms > kSteadyMs) {
+      steady_since = now;
+    }
+  } else {
+    steady_since = now;
+  }
+  last = now;
+}
+}  // namespace
+
 // VdSwap is the title's present: one call per guest frame.
 REX_HOOK_RAW(__imp__VdSwap) {
   static const Func original = Original("__imp__VdSwap");
+  NoteStall();
   if (PerfEnabled()) {
     g_stats.OnPresent();
   }

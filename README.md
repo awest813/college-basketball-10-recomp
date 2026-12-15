@@ -377,6 +377,9 @@ anyway, and logs it at debug level instead of the SDK's two errors per free.
 - `--log.level=debug` (or `trace`) logs more from everything.
   `--log.categories.<category>=debug` does it for one category: the column after the level letter
   in each line (`core`, `gpu`, `kernel`, `xam`, `hid`, ...).
+- A frame over 100 ms after at least 2 s of steady 60 fps is logged as
+  `a N ms frame after S s at a steady 60 fps`, so a freeze seen in play can be found by its time.
+  Loads, menus and the 30 fps scenes don't log it.
 - With a debugger attached, the log also goes to its output window.
 
 ### Crashes

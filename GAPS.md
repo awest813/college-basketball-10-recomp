@@ -853,3 +853,28 @@ Worked on 2026-11-25; items 13-16 are done.
       on-demand animation loads take under 2 ms. A clip from a player would show whether it is
       the game's own animation behaviour (reviews of the original mention odd animations) or
       something here.
+40. **Second animation and rendering pass (2026-12-15).** Same setup. Still after the post-score
+    freezes, with no clip yet.
+    - **Disc reads in play:** about 10 a second, 2 to 11 ms of reading in all per 5 s. The game
+      is not waiting on the disc in play.
+    - **CPU:** 0.4 to 1.3 cores in play, so no guest thread is starved.
+    - **Occlusion queries:** the SDK answers each one by submitting the GPU work so far and, when
+      the card has not finished, a fixed 1000 samples. A probe counted none from this game, in menus
+      or in play, so that path does not touch it.
+    - **Memory the GPU watches:** read the SDK's write watches and its recovery of stale page
+      protection (10 to 20 thousand recoveries a game). A page the GPU watches stays read only in
+      each view, so a game write always reaches the GPU's invalidation; the recoveries are pages
+      left read only after the watch ended, which cost under half a second a game. No path found
+      that would draw a player from stale bone data.
+    - **Shots in play:** 900 shots of the game window back to back (about 9 a second, 100 s of
+      play) in each of two games, around the baskets. One basket in the first game was followed by
+      an 861 ms frame, and the shot taken over it took 3.1 s; the second game had several baskets
+      and nothing over 72 ms. About 40 minutes of earlier CPU-vs-CPU play without the shots never
+      had a play frame over 170 ms, so the shots themselves (PrintWindow with full content) are the
+      likely cause. Players at 9 shots a second showed nothing frozen.
+    - **Long frames are now logged** (`src/perf.cpp`, always on): a frame over 100 ms after at
+      least 2 s of steady 60 fps gives "a N ms frame after S s at a steady 60 fps". The 5 s perf
+      lines show only each window's worst frame, and the 861 ms one showed there only as
+      "1 frames over 33.4 ms". Checked by pausing the game three times for 300 ms in play: three
+      lines (323 to 343 ms), and none from menus, the load, the intro or 3 more minutes of play.
+      A player who sees a freeze can now find it, or its absence, in the log by the time.
