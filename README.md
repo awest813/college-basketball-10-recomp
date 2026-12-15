@@ -232,7 +232,7 @@ an extracted folder.
 
 ## Patched SDK (recommended for Release)
 
-Twenty-two patches fix SDK 0.11.0 bugs, cut this game's cost, or add what it needs:
+Twenty-three patches fix SDK 0.11.0 bugs, cut this game's cost, or add what it needs:
 
 - `patches/rexglue-sdk-0.11.0-texture-watch-race.patch`: the texture cache could stop watching a
   texture the CPU was still filling, leaving the broadcast text (score bar, lineups, rankings)
@@ -320,6 +320,12 @@ Twenty-two patches fix SDK 0.11.0 bugs, cut this game's cost, or add what it nee
 - `patches/rexglue-sdk-0.11.0-swap-effect-live.patch`: anti-aliasing (`gpu.xenos.swap_post_effect`,
   FXAA) was read once at start, so a change in Options waited for a restart. The swap now reads it
   every frame, as it does the sharpening.
+- `patches/rexglue-sdk-0.11.0-wait-without-spin.patch`: cheaper guest waits. The GPU's
+  register-wait poll sleeps without the busy wait the SDK ends every sleep with, and the thread CPU
+  time the kernel keeps for each guest thread is read from the OS at most every 4 ms instead of on
+  every wait and yield. Together about 0.09 cores less in play. A new setting,
+  `runtime.precise_guest_sleep` (on by default), drops the busy wait from the game's own sleeps
+  when off: about 0.05 cores less again, with frame times a quarter of a millisecond less even.
 
 `tools\setup_sdk.cmd [jobs] [release|debug|relwithdebinfo|all]` sets them up beside this folder.
 It skips any step that is already done, so after a failure fix the cause and run it again:
@@ -440,6 +446,7 @@ breakpoint can go on the game's own instructions.
 | `NCAABB10_TRACE_PHYS=1` | Logs every physical memory allocation and free |
 | `NCAABB10_AUDIO_DUMP=<file.wav>` | Records the game's 5.1 mix as it submits it, before the SDK's mix |
 | `NCAABB10_GPU_WAIT_SPIN=1` | The game's GPU wait spins, as the SDK does, instead of sleeping |
+| `NCAABB10_IMMEDIATE_FLIP=0` | A late frame waits for the next vblank, as the game asks, instead of flipping at once |
 | `NCAABB10_BOOTFLOW_FIX=0` | Turns off the fix for the shootaround "LOADING" box that could stay up for the session |
 | `NCAABB10_POSE_REDRAW=0` | Draws the ESPN.com story picture only once, as the game does: black when its pipelines are not compiled yet |
 | `NCAABB10_CAPTURE_READBACK=0` | Turns off the fix for saved replay photos and clips, which are noise without it |
@@ -472,6 +479,11 @@ override them) matter as well:
   `--gpu.d3d12.render_target_path=rov` if a scene renders wrong.
 - `src/gpu_wait.cpp` makes the game's Direct3D GPU wait sleep instead of spinning a core
   (`NCAABB10_GPU_WAIT_SPIN=1` restores the spin).
+- `src/present_flip.cpp` flips a late frame at once. The game flips one only if it is less than 8%
+  of a vblank late, so a frame a little slow became a 33 ms one, in bursts after some plays. With
+  it, CPU-vs-CPU games had no frame over 33 ms in play (every game without it had 2 to 4 five
+  second windows of 35 to 39 ms frames); the worst became 22 ms. `NCAABB10_IMMEDIATE_FLIP=0`
+  keeps the game's rule.
 - `gpu.xenos.execute_unclipped_draw_vs_on_cpu` defaults to `true` (Xenia's default; the SDK's is
   `false`). The practice court behind the main menu draws an unclipped rectangle with an 8192
   scissor into a 4x MSAA view of its depth buffer. Without running that vertex shader on the CPU
@@ -657,5 +669,6 @@ a `ui:` press takes the game about 0.2 s to deliver, so leave at least that betw
   independent Linux port of the same game (copyright (c) 2026 dcmpbass and ncaabb_forever
   contributors). Four of the SDK patches above are adapted from its `sdk-patches/`
   (0001, 0002 and 0003, under the SDK's BSD 3-Clause license): `physical-view-read`,
-  `vulkan-stencil-bit`, `content-aggregate-common` and `manifest-stamp`. None of its
-  decompiled source is used here.
+  `vulkan-stencil-bit`, `content-aggregate-common` and `manifest-stamp`. The late-frame flip in
+  `src/present_flip.cpp` follows its `force_interval.cpp` (MIT): the layout of the present's
+  argument and the idea of raising its threshold. None of its decompiled source is used here.

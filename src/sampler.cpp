@@ -5,6 +5,9 @@
 // through the generated guest to host function table; others count under their module.
 // NCAABB10_PROFILE=callers also walks the stack of samples that land outside the game and the
 // SDK (the C runtime, the OS, the GPU driver) and logs which game or SDK function called in.
+// A thread found parked in a wait (a blocking system call) used its cycles before it got there,
+// so those samples are not credited to the wait: shares are of the samples that found a thread
+// running, and each report says how much of the time was sampled waiting instead.
 
 #if defined(_WIN32)
 
@@ -44,6 +47,7 @@ struct ThreadSlot {
   std::unordered_map<uint64_t, uint64_t> hits;  // key -> CPU cycles; key: guest address or module base | 1
   std::map<std::pair<uint64_t, uint64_t>, uint64_t> via;  // (outside key, caller key) -> CPU cycles
   uint64_t samples = 0;                          // CPU cycles sampled
+  uint64_t waited = 0;  // CPU cycles of ticks that found the thread parked in a wait
 };
 
 // About 0.1 ms of a 3-4 GHz core: below this a thread mostly waited during the 10 ms tick.
@@ -55,6 +59,7 @@ class Sampler {
 
   void Run() {
     BuildFunctionTable();
+    FindWaitStubs();
     SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
     symbols_ = SymInitialize(GetCurrentProcess(), nullptr, TRUE) != FALSE;
     REXLOG_INFO("ncaabb10: sampler on, {} guest functions, code {:#x}-{:#x}", functions_.size(),
@@ -98,7 +103,10 @@ class Sampler {
           caller_rip = CallerRip(context);
         }
         ResumeThread(slot.handle);
-        if (got) {
+        if (got && InWait(context.Rip)) {
+          // It ran since the last tick and is now blocked: where it ran is unknown.
+          slot.waited += used;
+        } else if (got) {
           // Weight by the cycles used since the last tick, so shares are shares of CPU time.
           const uint64_t key = Key(context.Rip);
           slot.hits[key] += used;
@@ -117,6 +125,40 @@ class Sampler {
   }
 
  private:
+  // The system call stubs a thread blocks in. Each is a few instructions; a suspended thread
+  // that waits there reports an instruction pointer just past its syscall.
+  void FindWaitStubs() {
+    static constexpr std::pair<const wchar_t*, const char*> kStubs[] = {
+        {L"ntdll.dll", "NtWaitForSingleObject"},
+        {L"ntdll.dll", "NtWaitForMultipleObjects"},
+        {L"ntdll.dll", "NtWaitForAlertByThreadId"},
+        {L"ntdll.dll", "NtDelayExecution"},
+        {L"ntdll.dll", "NtRemoveIoCompletion"},
+        {L"ntdll.dll", "NtRemoveIoCompletionEx"},
+        {L"ntdll.dll", "NtSignalAndWaitForSingleObject"},
+        {L"ntdll.dll", "NtWaitForKeyedEvent"},
+        {L"ntdll.dll", "NtWaitForWorkViaWorkerFactory"},
+        {L"win32u.dll", "NtUserMsgWaitForMultipleObjectsEx"},
+        {L"win32u.dll", "NtUserGetMessage"},
+    };
+    for (const auto& [module_name, name] : kStubs) {
+      if (HMODULE module = GetModuleHandleW(module_name)) {
+        if (FARPROC stub = GetProcAddress(module, name)) {
+          wait_stubs_.push_back(reinterpret_cast<uintptr_t>(stub));
+        }
+      }
+    }
+  }
+
+  bool InWait(uintptr_t rip) const {
+    for (uintptr_t stub : wait_stubs_) {
+      if (rip >= stub && rip < stub + 32) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   void BuildFunctionTable() {
     for (const PPCFuncMapping* m = kPPCFuncMappings; m->address; ++m) {
       functions_.push_back({reinterpret_cast<uintptr_t>(m->host), static_cast<uint32_t>(m->address)});
@@ -313,19 +355,21 @@ class Sampler {
 
   void Report() {
     std::unordered_map<uint64_t, uint64_t> all;
-    uint64_t total = 0;
+    uint64_t total = 0, waited = 0;
     std::vector<ThreadSlot*> busy;
     for (auto& [tid, slot] : threads_) {
       for (const auto& [key, n] : slot.hits) {
         all[key] += n;
       }
       total += slot.samples;
+      waited += slot.waited;
       if (slot.samples) {
         busy.push_back(&slot);
       }
     }
     if (total) {
-      REXLOG_INFO("ncaabb10: profile all ({:.2f} Gcycles): {}", total * 1e-9, Top(all, total, 15));
+      REXLOG_INFO("ncaabb10: profile all ({:.2f} Gcycles running, {:.0f}% more sampled waiting): {}",
+                  total * 1e-9, 100.0 * waited / total, Top(all, total, 15));
       std::sort(busy.begin(), busy.end(), [](auto* a, auto* b) { return a->samples > b->samples; });
       for (size_t i = 0; i < busy.size() && i < 3; ++i) {
         REXLOG_INFO("ncaabb10: profile thread {} ({:.0f}% of total): {}", busy[i]->name,
@@ -350,6 +394,7 @@ class Sampler {
       slot.hits.clear();
       slot.via.clear();
       slot.samples = 0;
+      slot.waited = 0;
     }
   }
 
@@ -358,6 +403,7 @@ class Sampler {
   std::vector<std::pair<uintptr_t, uintptr_t>> ours_;  // [begin, end) of our modules, sorted.
   bool symbols_ = false;
   std::unordered_map<uint64_t, std::string> symbol_names_;
+  std::vector<uintptr_t> wait_stubs_;
   uintptr_t code_begin_ = 0, code_end_ = 0;
   std::map<DWORD, ThreadSlot> threads_;
 };

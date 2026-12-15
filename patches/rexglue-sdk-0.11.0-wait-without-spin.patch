@@ -1,0 +1,293 @@
+diff --git a/include/rex/kernel/object/kernel_thread.h b/include/rex/kernel/object/kernel_thread.h
+index ef89f3ec..e037a7de 100644
+--- a/include/rex/kernel/object/kernel_thread.h
++++ b/include/rex/kernel/object/kernel_thread.h
+@@ -131,11 +131,17 @@ class REX_KERNEL_API KernelThread : public ICallingThread, public rex::NonCopyab
+    */
+   static bool IsStopPending();
+ 
+-  /** Sleeps the calling thread, waking early to stop when it has a stop request. */
+-  static void SleepFor(std::chrono::microseconds duration);
++  /**
++   * Sleeps the calling thread, waking early to stop when it has a stop request.
++   *
++   * @param precise False sleeps on the timer alone, without the busy wait that wakes it on time.
++   */
++  static void SleepFor(std::chrono::microseconds duration, bool precise = true);
+ 
+   /**
+-   * Writes the CPU time of the calling thread to its KTHREAD, if it has a `KernelThread`.
++   * Writes the CPU time of the calling thread to its KTHREAD, if it has a `KernelThread`. Every
++   * wait, delay and yield calls it, so it reads the time from the OS at most every few
++   * milliseconds (the OS counts it in clock ticks, coarser still) and skips the call in between.
+    */
+   static void WriteKernelTime();
+ 
+diff --git a/include/rex/kernel/runtime_settings.h b/include/rex/kernel/runtime_settings.h
+index 3f7ae88d..39a62a72 100644
+--- a/include/rex/kernel/runtime_settings.h
++++ b/include/rex/kernel/runtime_settings.h
+@@ -29,6 +29,9 @@ class REX_KERNEL_API RuntimeSettings final : public SettingOwner {
+   REX_SETTING(bool, scribble_heap, false, "Fill new heap memory with a pattern", kUntilLaunch);
+   REX_SETTING(bool, ignore_thread_priorities, true, "Ignore guest thread priorities");
+   REX_SETTING(bool, ignore_thread_affinities, true, "Ignore guest thread affinities");
++  REX_SETTING(bool, precise_guest_sleep, true,
++              "A guest sleep ends with a short busy wait (Windows) to wake on time. Off, it waits "
++              "on the timer alone and may wake a fraction of a millisecond later, using less CPU");
+   REX_SETTING(bool, ffmpeg_verbose, false, "Log FFmpeg messages for XMA decoding");
+   REX_SETTING(u32, terminate_timeout_ms, 2000, "Time Unload waits for guest threads to exit",
+               Range{0, 60000});
+diff --git a/include/rex/platform/thread.h b/include/rex/platform/thread.h
+index 6cc87a41..807b6d17 100644
+--- a/include/rex/platform/thread.h
++++ b/include/rex/platform/thread.h
+@@ -88,6 +88,13 @@ void SleepFor(std::chrono::duration<Rep, Period> duration) {
+   SleepFor(std::chrono::duration_cast<std::chrono::microseconds>(duration));
+ }
+ 
++/**
++ * Sleeps the calling thread for about the duration, without the busy wait SleepFor ends with on
++ * Windows to wake on time. For polling loops, which check again after each sleep anyway: a wake
++ * a little late costs them nothing, and the spin cost CPU time on every pass.
++ */
++REX_API void SleepForPolling(std::chrono::microseconds duration);
++
+ /** Returns the CPU time the calling thread has used. It is kernel plus user time. */
+ REX_API std::chrono::milliseconds GetCurrentThreadCPUTime();
+ 
+@@ -114,6 +121,14 @@ SleepResult AlertableSleep(std::chrono::duration<Rep, Period> duration) {
+   return AlertableSleep(std::chrono::duration_cast<std::chrono::microseconds>(duration));
+ }
+ 
++/**
++ * AlertableSleep without the busy wait it ends with on Windows, as SleepForPolling is to SleepFor:
++ * it may wake a fraction of a millisecond late and uses no CPU while it waits.
++ *
++ * @return kAlerted when a user callback ran, kSuccess otherwise.
++ */
++REX_API SleepResult AlertableSleepForPolling(std::chrono::microseconds duration);
++
+ using TLSHandle = u32;
+ constexpr TLSHandle kInvalidTLSHandle = UINT_MAX;
+ 
+diff --git a/src/base/threading_posix.cpp b/src/base/threading_posix.cpp
+index 1ad49df6..2f74adea 100644
+--- a/src/base/threading_posix.cpp
++++ b/src/base/threading_posix.cpp
+@@ -273,6 +273,10 @@ void SleepFor(std::chrono::microseconds duration) {
+   } while (ret == -1 && errno == EINTR);
+ }
+ 
++void SleepForPolling(std::chrono::microseconds duration) {
++  SleepFor(duration);  // nanosleep does not spin.
++}
++
+ std::chrono::milliseconds GetCurrentThreadCPUTime() {
+ #if REX_PLATFORM_MAC
+   thread_basic_info_data_t info{};
+@@ -371,6 +375,10 @@ SleepResult AlertableSleep(std::chrono::microseconds duration) {
+   }
+ }
+ 
++SleepResult AlertableSleepForPolling(std::chrono::microseconds duration) {
++  return AlertableSleep(duration);  // It waits without spinning already.
++}
++
+ TLSHandle AllocateTLSHandle() {
+   auto key = static_cast<pthread_key_t>(-1);
+   auto res = pthread_key_create(&key, nullptr);
+diff --git a/src/base/threading_win.cpp b/src/base/threading_win.cpp
+index 8283fbd3..0171efb4 100644
+--- a/src/base/threading_win.cpp
++++ b/src/base/threading_win.cpp
+@@ -160,6 +160,16 @@ void SleepFor(std::chrono::microseconds duration) {
+   }
+ }
+ 
++void SleepForPolling(std::chrono::microseconds duration) {
++  if (duration <= std::chrono::microseconds::zero()) {
++    MaybeYield();
++    return;
++  }
++  if (WaitOnSleepTimer(duration, false) != TimerWait::kElapsed) {
++    SleepFor(duration);
++  }
++}
++
+ std::chrono::milliseconds GetCurrentThreadCPUTime() {
+   FILETIME creation{};
+   FILETIME exit{};
+@@ -173,14 +183,16 @@ std::chrono::milliseconds GetCurrentThreadCPUTime() {
+   return std::chrono::milliseconds((kernel_ticks + user_ticks) / 10000);
+ }
+ 
+-SleepResult AlertableSleep(std::chrono::microseconds duration) {
++namespace {
++
++SleepResult AlertableSleepWithSpinTail(std::chrono::microseconds duration,
++                                       std::chrono::microseconds spin_tail) {
+   if (duration <= std::chrono::microseconds::zero()) {
+     return SleepEx(0, TRUE) == WAIT_IO_COMPLETION ? SleepResult::kAlerted : SleepResult::kSuccess;
+   }
+-  constexpr std::chrono::microseconds kSpinTail{250};
+   const auto target = std::chrono::steady_clock::now() + duration;
+-  if (duration > kSpinTail) {
+-    switch (WaitOnSleepTimer(duration - kSpinTail, true)) {
++  if (duration > spin_tail) {
++    switch (WaitOnSleepTimer(duration - spin_tail, true)) {
+       case TimerWait::kAlerted:
+         return SleepResult::kAlerted;
+       case TimerWait::kFailed:
+@@ -200,6 +212,16 @@ SleepResult AlertableSleep(std::chrono::microseconds duration) {
+   return SleepResult::kSuccess;
+ }
+ 
++}  // namespace
++
++SleepResult AlertableSleep(std::chrono::microseconds duration) {
++  return AlertableSleepWithSpinTail(duration, std::chrono::microseconds(250));
++}
++
++SleepResult AlertableSleepForPolling(std::chrono::microseconds duration) {
++  return AlertableSleepWithSpinTail(duration, std::chrono::microseconds::zero());
++}
++
+ TLSHandle AllocateTLSHandle() {
+   return TlsAlloc();
+ }
+diff --git a/src/gpu/xenos/command_processor.cpp b/src/gpu/xenos/command_processor.cpp
+index f74c986a..f3b0b043 100644
+--- a/src/gpu/xenos/command_processor.cpp
++++ b/src/gpu/xenos/command_processor.cpp
+@@ -1043,7 +1043,8 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
+         if (graphics_system_->IsVblankUnlocked()) {
+           back_off();
+         } else {
+-          rex::platform::SleepFor(std::chrono::milliseconds(wait / 0x100));
++          // A poll: the loop checks the memory again after each sleep, so it needs no spin.
++          rex::platform::SleepForPolling(std::chrono::milliseconds(wait / 0x100));
+         }
+         rex::platform::SyncMemory();
+         ReturnFromWait();
+diff --git a/src/kernel/kernel_thread.cpp b/src/kernel/kernel_thread.cpp
+index 3c80d445..78127546 100644
+--- a/src/kernel/kernel_thread.cpp
++++ b/src/kernel/kernel_thread.cpp
+@@ -12,6 +12,7 @@
+ #include <algorithm>
+ #include <atomic>
+ #include <bit>
++#include <chrono>
+ #include <condition_variable>
+ #include <cstring>
+ #include <mutex>
+@@ -179,9 +180,13 @@ bool KernelThread::ForceStop() {
+   return thread->Redirect(in_code, this, &ThrowStop);
+ }
+ 
+-void KernelThread::SleepFor(std::chrono::microseconds duration) {
++void KernelThread::SleepFor(std::chrono::microseconds duration, bool precise) {
+   if (!GetBoundCurrentThread()) {
+-    rex::platform::SleepFor(duration);
++    if (precise) {
++      rex::platform::SleepFor(duration);
++    } else {
++      rex::platform::SleepForPolling(duration);
++    }
+     return;
+   }
+   const auto deadline = std::chrono::steady_clock::now() + duration;
+@@ -189,7 +194,8 @@ void KernelThread::SleepFor(std::chrono::microseconds duration) {
+   for (auto left = duration; left.count() > 0;
+        left = std::chrono::duration_cast<std::chrono::microseconds>(
+            deadline - std::chrono::steady_clock::now())) {
+-    (void)rex::platform::AlertableSleep(left);
++    (void)(precise ? rex::platform::AlertableSleep(left)
++                   : rex::platform::AlertableSleepForPolling(left));
+     CheckStop();
+   }
+ }
+@@ -506,21 +512,40 @@ void KernelThread::Abandon() {
+   WriteExitState(X_STATUS_PROCESS_IS_TERMINATING);
+ }
+ 
++namespace {
++
++// The calling thread's KTHREAD kernel_time, read from the OS (a system call on Windows).
++void StoreKernelTime(KernelThread& thread) {
++  thread.GetGuestObject<X_KTHREAD>()->kernel_time =
++      static_cast<u32>(rex::platform::GetCurrentThreadCPUTime().count());
++}
++
++}  // namespace
++
+ void KernelThread::WriteKernelTime() {
+   KernelThread* self = GetBoundCurrentThread();
+   if (!self || !self->guest_object_ptr_) {
+     return;
+   }
+-  self->GetGuestObject<X_KTHREAD>()->kernel_time =
+-      static_cast<u32>(rex::platform::GetCurrentThreadCPUTime().count());
++  // A title that yields in a loop called this tens of thousands of times a second, and the OS
++  // call was a quarter of such a thread's CPU time. The value is in milliseconds and the OS
++  // advances it only on its clock tick, so a read every 4 ms loses nothing.
++  constexpr auto kInterval = std::chrono::milliseconds(4);
++  thread_local std::chrono::steady_clock::time_point next_read{};
++  const auto now = std::chrono::steady_clock::now();
++  if (now < next_read) {
++    return;
++  }
++  next_read = now + kInterval;
++  StoreKernelTime(*self);
+ }
+ 
+ void KernelThread::WriteExitState(u32 exit_code) {
+   auto* thread = GetGuestObject<X_KTHREAD>();
+   thread->terminated = 1;
+   thread->thread_state = kKThreadStateTerminated;
+-  if (IsInThread(this)) {
+-    WriteKernelTime();
++  if (IsInThread(this) && guest_object_ptr_) {
++    StoreKernelTime(*this);  // The final value, whenever the last periodic write was.
+   }
+   thread->exit_time = Clock::QueryGuestSystemTime();
+   thread->exit_status = exit_code;
+@@ -1055,9 +1080,14 @@ X_STATUS KernelThread::Delay([[maybe_unused]] u32 processor_mode, u32 alertable,
+   const auto duration = DelayFromTicks(static_cast<i64>(interval));
+   CheckStop();
+   WriteKernelTime();
++  // Titles sleep often (one about 1100 times a second in play, 3.8 ms each). The precise sleep
++  // ends each with a busy wait; without it that title used about 0.05 of a core less, and its
++  // frames were a quarter of a millisecond less even.
++  const bool precise = GetRuntimeSettings().precise_guest_sleep.Get();
+   if (alertable) {
+     ObserveDelay(duration, true);
+-    auto result = rex::platform::AlertableSleep(duration);
++    auto result = precise ? rex::platform::AlertableSleep(duration)
++                          : rex::platform::AlertableSleepForPolling(duration);
+     CheckStop();
+     switch (result) {
+       default:
+@@ -1069,14 +1099,20 @@ X_STATUS KernelThread::Delay([[maybe_unused]] u32 processor_mode, u32 alertable,
+   } else {
+     if (duration == std::chrono::microseconds::zero()) {
+       if (priority_ <= rex::platform::ThreadPriority::kBelowNormal) {
+-        rex::platform::SleepFor(std::chrono::microseconds(100));
++        // A 100 us sleep is all busy wait when precise.
++        const auto yield_sleep = std::chrono::microseconds(100);
++        if (precise) {
++          rex::platform::SleepFor(yield_sleep);
++        } else {
++          rex::platform::SleepForPolling(yield_sleep);
++        }
+       } else {
+         rex::platform::MaybeYield();
+       }
+     } else {
+       rex::platform::MaybeYield();
+       ObserveDelay(duration, false);
+-      SleepFor(duration);
++      SleepFor(duration, precise);
+     }
+     CheckStop();
+   }

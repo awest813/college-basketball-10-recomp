@@ -166,7 +166,7 @@ Worked on 2026-11-25; items 13-16 are done.
 
 18. **The work exists only on this disk: mostly done.**
     - The project is on GitHub.
-    - The SDK branch `ncaabb10-fixes` still has no remote. Its twenty-two patches are in `patches/`,
+    - The SDK branch `ncaabb10-fixes` still has no remote. Its twenty-three patches are in `patches/`,
       and `tools/setup_sdk.cmd` / `.sh` rebuild the branch's source from them on a clean
       v0.11.0.
 19. **There's no regression suite or CI.**
@@ -791,3 +791,37 @@ Worked on 2026-11-25; items 13-16 are done.
       recorded the option set to `fxaa`, then `none`; no errors. 22 patches rebuild the SDK
       branch's tree exactly.
     - Not built on Linux after this change; it touches no Vulkan or platform code.
+
+38. **CPU audit, and what other ports offer for animation and timing (2026-12-15).** Windows, A750,
+    Direct3D 12, Release. CPU-vs-CPU games with `NCAABB10_PERF=1`, 4 minutes measured each; "play"
+    is the 5 s windows that average under 25 ms a frame.
+    - **CPU:** about 0.25 cores of real work in play; the rest is GPU emulation and waiting. The
+      sampler credited every cycle of a thread to the wait it was found parked in; it now counts
+      those apart (`src/sampler.cpp`: "N% more sampled waiting").
+    - **Fixed (SDK patch `wait-without-spin`):** the GPU's register-wait poll no longer ends each
+      sleep with a 250 us busy wait, and the guest thread CPU time is read from the OS at most every
+      4 ms (it was a quarter of a yielding thread's CPU). Play: 1.21 to 1.12 cores, no loss of
+      smoothness. New setting `runtime.precise_guest_sleep` (default on): off, the game's own
+      sleeps drop the busy wait too, about 0.05 cores less, but the frame p95 rose 0.27 ms, so it
+      stays on.
+    - **Fixed (`src/present_flip.cpp`):** the game's Direct3D present flips a late frame at once
+      only if it is less than 8% of a vblank late; otherwise it waits for the next vblank, and a
+      frame a little slow shows for 33 ms. In every game without the fix (six of them) 2 to 4 play
+      windows held frames of 35 to 39 ms; in two games with it, none did, and the worst play frame
+      was 22 ms (59.98 and 59.79 fps in play, against 59.0 to 59.25). This is the likeliest cause of
+      the bursts of hitches after scores. `NCAABB10_IMMEDIATE_FLIP=0` turns it off.
+    - **Checked, nothing to do:**
+      - The game asks for interval 2 (30 fps) in some presentation scenes, 10 to 45 s at a time.
+        Forcing interval 1 there (the NCAA BB Forever port's other switch) kept them at 30.2 to
+        30.4 fps and the same length: a second limit in the game holds them, not the vblank.
+      - The animation database's load-on-demand bank call (named in the NCAA BB Forever decomp):
+        one call over 1 ms in a game, 1.6 to 1.8 ms at the start, so it causes no stalls in play.
+      - With a filled shader cache, no draw was skipped for a pipeline still compiling (a
+        temporary counter at the Direct3D 12 draw, not kept).
+      - The NCAA BB Forever port's six SDK patches are all in this port's set already (dcbz,
+        texture watch race, physical heap release race and the three it credits). Windows' timer
+        resolution: the SDK asks for 1 ms at start, so the 15.6 ms timer grid LARecomp reported
+        does not apply.
+    - 23 patches rebuild the SDK branch's tree exactly. Options file and saves unchanged by the
+      tests. Not built on Linux; the SDK change has a POSIX side (the polling sleeps call the
+      existing ones).
