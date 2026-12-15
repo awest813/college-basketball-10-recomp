@@ -1,0 +1,105 @@
+diff --git a/src/base/clock.cpp b/src/base/clock.cpp
+index 840bd486..784042d5 100644
+--- a/src/base/clock.cpp
++++ b/src/base/clock.cpp
+@@ -49,6 +49,10 @@ constinit std::pair<u64, u64> g_guest_tick_ratio{1, 1};
+ 
+ u64 g_last_guest_tick_count = 0;
+ constinit u64 g_last_host_tick_count = 0;
++// Where the current ratio took effect. Guest time is counted from here, so that neither reads that
++// overtake each other nor the rounding of each read change its rate.
++constinit u64 g_anchor_guest_tick_count = 0;
++constinit u64 g_anchor_host_tick_count = 0;
+ std::mutex g_tick_mutex;
+ 
+ u64 GuestSystemTimeBaseLocked() {
+@@ -73,6 +77,8 @@ void RecomputeGuestTickRatioLocked() {
+   }
+   reduce_fraction(frac);
+   g_guest_tick_ratio = frac;
++  g_anchor_guest_tick_count = g_last_guest_tick_count;
++  g_anchor_host_tick_count = g_last_host_tick_count;
+ }
+ 
+ std::unique_lock<std::mutex> LockAndUpdateGuestClock() {
+@@ -84,12 +90,15 @@ std::unique_lock<std::mutex> LockAndUpdateGuestClock() {
+   }
+   if (g_last_host_tick_count == 0) {
+     g_last_host_tick_count = host_tick_count;
++    g_anchor_host_tick_count = host_tick_count;
++  }
++  // Another thread can take the lock first with a later count than this one's.
++  if (host_tick_count > g_last_host_tick_count) {
++    g_last_host_tick_count = host_tick_count;
++    g_last_guest_tick_count =
++        g_anchor_guest_tick_count + mul_div(host_tick_count - g_anchor_host_tick_count,
++                                            g_guest_tick_ratio.first, g_guest_tick_ratio.second);
+   }
+-  const u64 host_tick_delta =
+-      host_tick_count > g_last_host_tick_count ? host_tick_count - g_last_host_tick_count : 0;
+-  g_last_host_tick_count = host_tick_count;
+-  g_last_guest_tick_count +=
+-      mul_div(host_tick_delta, g_guest_tick_ratio.first, g_guest_tick_ratio.second);
+   return lock;
+ }
+ 
+diff --git a/tests/unit/base/clock_test.cpp b/tests/unit/base/clock_test.cpp
+index db1a1ae5..66dc402e 100644
+--- a/tests/unit/base/clock_test.cpp
++++ b/tests/unit/base/clock_test.cpp
+@@ -8,6 +8,10 @@
+  *              See LICENSE file in the project root for full license text.
+  */
+ 
++#include <chrono>
++#include <thread>
++#include <vector>
++
+ #include "rex_test.h"
+ 
+ #include <rex/chrono.h>
+@@ -49,3 +53,44 @@ REX_TEST_CASE("Guest system time tracks the host after the setters run", "[base]
+   rex::Clock::SetGuestTickFrequency(frequency);
+   rex::Clock::SetGuestSystemTimeBase(base);
+ }
++
++namespace {
++
++/** Guest time that passed per host time while threads read the guest clock without pause. */
++rex::f64 GetRateUnderLoad(size_t threads, rex::u64 guest_frequency) {
++  const rex::u64 frequency = rex::Clock::GetGuestTickFrequency();
++  rex::Clock::SetGuestTickFrequency(guest_frequency);
++  const rex::u64 guest_start = rex::Clock::QueryGuestTickCount();
++  const rex::u64 host_start = rex::Clock::GetHostTickCount();
++  {
++    std::vector<std::jthread> readers;
++    for (size_t i = 0; i < threads; ++i) {
++      readers.emplace_back([](const std::stop_token& stop) {
++        while (!stop.stop_requested()) {
++          rex::Clock::QueryGuestTickCount();
++        }
++      });
++    }
++    std::this_thread::sleep_for(std::chrono::milliseconds(500));
++  }
++  const rex::u64 guest = rex::Clock::QueryGuestTickCount() - guest_start;
++  const rex::u64 host = rex::Clock::GetHostTickCount() - host_start;
++  rex::Clock::SetGuestTickFrequency(frequency);
++  return static_cast<rex::f64>(guest) / static_cast<rex::f64>(guest_frequency) /
++         (static_cast<rex::f64>(host) / static_cast<rex::f64>(rex::Clock::GetHostTickFrequency()));
++}
++
++}  // namespace
++
++REX_TEST_CASE("Guest time keeps the host's rate while several threads read it", "[base][clock]") {
++  const rex::f64 rate = GetRateUnderLoad(8, 50000000);
++  CHECK(rate > 0.999);
++  CHECK(rate < 1.001);
++}
++
++REX_TEST_CASE("Guest time keeps the host's rate when its ticks are the longer ones",
++              "[base][clock]") {
++  const rex::f64 rate = GetRateUnderLoad(1, rex::Clock::GetHostTickFrequency() / 20);
++  CHECK(rate > 0.999);
++  CHECK(rate < 1.001);
++}

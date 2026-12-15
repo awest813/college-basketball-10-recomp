@@ -1,0 +1,267 @@
+diff --git a/src/gpu/xenos/d3d12/render_target_cache.cpp b/src/gpu/xenos/d3d12/render_target_cache.cpp
+index 7f114ade..6087af9e 100644
+--- a/src/gpu/xenos/d3d12/render_target_cache.cpp
++++ b/src/gpu/xenos/d3d12/render_target_cache.cpp
+@@ -25,6 +25,7 @@
+ #include "gpu/xenos/d3d12/command_processor.h"
+ #include "gpu/xenos/d3d12/deferred_command_list.h"
+ #include "gpu/xenos/d3d12/render_target_cache.h"
++#include "gpu/xenos/parallel_for.h"
+ #include "gpu/xenos/d3d12/texture_cache.h"
+ #include "gpu/xenos/format/dxbc.h"
+ #include "gpu/xenos/pipeline/shader/dxbc_translator.h"
+@@ -296,29 +297,35 @@ bool D3D12RenderTargetCache::Initialize() {
+   direct_resolve_root_signature_color_->AddRef();
+   direct_resolve_root_signature_depth_->AddRef();
+ 
+-  for (size_t i = 0; i < static_cast<size_t>(draw_state::ResolveCopyShaderIndex::kCount); ++i) {
+-    const draw_state::ResolveCopyShaderTraits& resolve_copy_shader_info =
+-        draw_state::kResolveCopyShaderInfo[i];
+-    const ResolveCopyShaderCode& resolve_copy_shader_code = kResolveCopyShaders[i];
+-    REX_ASSERT(resolve_copy_shader_code.unscaled && resolve_copy_shader_code.unscaled_size &&
+-               resolve_copy_shader_code.scaled && resolve_copy_shader_code.scaled_size);
+-    ID3D12PipelineState* resolve_copy_pipeline = gpu::d3d12::objects::CreateComputePipeline(
+-        device,
+-        draw_resolution_scaled ? resolve_copy_shader_code.scaled
+-                               : resolve_copy_shader_code.unscaled,
+-        draw_resolution_scaled ? resolve_copy_shader_code.scaled_size
+-                               : resolve_copy_shader_code.unscaled_size,
+-        resolve_copy_root_signature_);
+-    if (resolve_copy_pipeline == nullptr) {
+-      REXGPU_ERROR("D3D12RenderTargetCache: Failed to create {} resolve copy pipeline",
+-                   resolve_copy_shader_info.debug_name);
+-      Shutdown();
+-      return false;
+-    }
+-    std::u16string resolve_copy_pipeline_name =
+-        rex::string::ToUTF16(resolve_copy_shader_info.debug_name);
+-    resolve_copy_pipeline->SetName(reinterpret_cast<LPCWSTR>(resolve_copy_pipeline_name.c_str()));
+-    resolve_copy_pipelines_[i] = resolve_copy_pipeline;
++  const bool resolve_copy_pipelines_created =
++      ParallelFor(static_cast<size_t>(draw_state::ResolveCopyShaderIndex::kCount), [&](size_t i) {
++        const draw_state::ResolveCopyShaderTraits& resolve_copy_shader_info =
++            draw_state::kResolveCopyShaderInfo[i];
++        const ResolveCopyShaderCode& resolve_copy_shader_code = kResolveCopyShaders[i];
++        REX_ASSERT(resolve_copy_shader_code.unscaled && resolve_copy_shader_code.unscaled_size &&
++                   resolve_copy_shader_code.scaled && resolve_copy_shader_code.scaled_size);
++        ID3D12PipelineState* resolve_copy_pipeline = gpu::d3d12::objects::CreateComputePipeline(
++            device,
++            draw_resolution_scaled ? resolve_copy_shader_code.scaled
++                                   : resolve_copy_shader_code.unscaled,
++            draw_resolution_scaled ? resolve_copy_shader_code.scaled_size
++                                   : resolve_copy_shader_code.unscaled_size,
++            resolve_copy_root_signature_);
++        if (resolve_copy_pipeline == nullptr) {
++          REXGPU_ERROR("D3D12RenderTargetCache: Failed to create {} resolve copy pipeline",
++                       resolve_copy_shader_info.debug_name);
++          return false;
++        }
++        std::u16string resolve_copy_pipeline_name =
++            rex::string::ToUTF16(resolve_copy_shader_info.debug_name);
++        resolve_copy_pipeline->SetName(
++            reinterpret_cast<LPCWSTR>(resolve_copy_pipeline_name.c_str()));
++        resolve_copy_pipelines_[i] = resolve_copy_pipeline;
++        return true;
++      });
++  if (!resolve_copy_pipelines_created) {
++    Shutdown();
++    return false;
+   }
+ 
+   // Read at initialization so pipelines stay consistent across titles in one instance.
+diff --git a/src/gpu/xenos/d3d12/texture_cache.cpp b/src/gpu/xenos/d3d12/texture_cache.cpp
+index c0da0ccb..6efe091b 100644
+--- a/src/gpu/xenos/d3d12/texture_cache.cpp
++++ b/src/gpu/xenos/d3d12/texture_cache.cpp
+@@ -22,6 +22,7 @@
+ #include "gpu/xenos/d3d12/command_processor.h"
+ #include "gpu/xenos/d3d12/shared_memory.h"
+ #include "gpu/xenos/d3d12/texture_cache.h"
++#include "gpu/xenos/parallel_for.h"
+ #include <rex/xenos/texture.h>
+ #include <rex/xenos/fetch.h>
+ #include <rex/xenos/format.h>
+@@ -522,10 +523,10 @@ bool D3D12TextureCache::Initialize() {
+         shaders::kTextureLoadDepthFloatScaledCS, sizeof(shaders::kTextureLoadDepthFloatScaledCS)};
+   }
+ 
+-  for (size_t i = 0; i < kLoadShaderCount; ++i) {
++  const bool load_pipelines_created = ParallelFor(kLoadShaderCount, [&](size_t i) {
+     const D3D12_SHADER_BYTECODE& current_load_shader_code = load_shader_code[i];
+     if (!current_load_shader_code.pShaderBytecode) {
+-      continue;
++      return true;
+     }
+     *(load_pipelines_[i].ReleaseAndGetAddressOf()) = gpu::d3d12::objects::CreateComputePipeline(
+         device, current_load_shader_code.pShaderBytecode, current_load_shader_code.BytecodeLength,
+@@ -551,6 +552,10 @@ bool D3D12TextureCache::Initialize() {
+         }
+       }
+     }
++    return true;
++  });
++  if (!load_pipelines_created) {
++    return false;
+   }
+ 
+   srv_descriptor_cache_allocated_ = 0;
+diff --git a/src/gpu/xenos/parallel_for.h b/src/gpu/xenos/parallel_for.h
+new file mode 100644
+index 00000000..7d51ad99
+--- /dev/null
++++ b/src/gpu/xenos/parallel_for.h
+@@ -0,0 +1,48 @@
++/**
++ * @file        gpu/xenos/parallel_for.h
++ * @brief       Runs independent start-up work on every core
++ *
++ * @license     BSD 3-Clause License
++ */
++
++#pragma once
++
++#include <algorithm>
++#include <atomic>
++#include <cstddef>
++#include <thread>
++#include <vector>
++
++namespace rex::gpu {
++
++/**
++ * Calls fn(0) to fn(count - 1) on several threads, the calling one included, and waits for them.
++ * Each call returns whether it succeeded; no new calls start after a failure. For the host
++ * pipelines a driver without them in its own cache compiles one by one, which took over a second.
++ *
++ * @return Whether every call succeeded.
++ */
++template <typename Fn>
++bool ParallelFor(size_t count, const Fn& fn) {
++  std::atomic<size_t> next{0};
++  std::atomic<bool> succeeded{true};
++  const auto work = [&] {
++    for (size_t i; succeeded.load() && (i = next.fetch_add(1)) < count;) {
++      if (!fn(i)) {
++        succeeded.store(false);
++      }
++    }
++  };
++  {
++    const size_t threads =
++        std::min<size_t>(std::max(1u, std::thread::hardware_concurrency()), count);
++    std::vector<std::jthread> workers;
++    for (size_t i = 1; i < threads; ++i) {
++      workers.emplace_back(work);
++    }
++    work();
++  }
++  return succeeded.load();
++}
++
++}  // namespace rex::gpu
+diff --git a/src/gpu/xenos/vulkan/render_target_cache.cpp b/src/gpu/xenos/vulkan/render_target_cache.cpp
+index b16e88e5..250b169a 100644
+--- a/src/gpu/xenos/vulkan/render_target_cache.cpp
++++ b/src/gpu/xenos/vulkan/render_target_cache.cpp
+@@ -33,6 +33,7 @@
+ #include "gpu/xenos/vulkan/command_processor.h"
+ #include "gpu/xenos/vulkan/deferred_command_buffer.h"
+ #include "gpu/xenos/vulkan/render_target_cache.h"
++#include "gpu/xenos/parallel_for.h"
+ #include <rex/xenos/fetch.h>
+ #include <rex/xenos/format.h>
+ #include <rex/xenos/state.h>
+@@ -560,29 +561,35 @@ bool VulkanRenderTargetCache::Initialize(u32 shared_memory_binding_count) {
+   create_direct_resolve_pipeline_layout(descriptor_set_layout_sampled_image_x2_,
+                                         &direct_resolve_pipeline_layout_depth_);
+ 
+-  for (size_t i = 0; i < static_cast<size_t>(draw_state::ResolveCopyShaderIndex::kCount); ++i) {
+-    const draw_state::ResolveCopyShaderTraits& resolve_copy_shader_info =
+-        draw_state::kResolveCopyShaderInfo[i];
+-    const ResolveCopyShaderCode& resolve_copy_shader_code = kResolveCopyShaders[i];
+-    REX_ASSERT(resolve_copy_shader_code.unscaled && resolve_copy_shader_code.unscaled_size_bytes &&
+-               resolve_copy_shader_code.scaled && resolve_copy_shader_code.scaled_size_bytes);
+-    VkPipeline resolve_copy_pipeline = gpu::vulkan::objects::CreateComputePipeline(
+-        vulkan_device, resolve_copy_pipeline_layout_,
+-        draw_resolution_scaled ? resolve_copy_shader_code.scaled
+-                               : resolve_copy_shader_code.unscaled,
+-        draw_resolution_scaled ? resolve_copy_shader_code.scaled_size_bytes
+-                               : resolve_copy_shader_code.unscaled_size_bytes);
+-    if (resolve_copy_pipeline == VK_NULL_HANDLE) {
+-      REXGPU_ERROR(
+-          "VulkanRenderTargetCache: Failed to create the resolve copy "
+-          "pipeline {}",
+-          resolve_copy_shader_info.debug_name);
+-      Shutdown();
+-      return false;
+-    }
+-    vulkan_device->SetObjectName(VK_OBJECT_TYPE_PIPELINE, resolve_copy_pipeline,
+-                                 resolve_copy_shader_info.debug_name);
+-    resolve_copy_pipelines_[i] = resolve_copy_pipeline;
++  const bool resolve_copy_pipelines_created =
++      ParallelFor(static_cast<size_t>(draw_state::ResolveCopyShaderIndex::kCount), [&](size_t i) {
++        const draw_state::ResolveCopyShaderTraits& resolve_copy_shader_info =
++            draw_state::kResolveCopyShaderInfo[i];
++        const ResolveCopyShaderCode& resolve_copy_shader_code = kResolveCopyShaders[i];
++        REX_ASSERT(resolve_copy_shader_code.unscaled &&
++                   resolve_copy_shader_code.unscaled_size_bytes &&
++                   resolve_copy_shader_code.scaled && resolve_copy_shader_code.scaled_size_bytes);
++        VkPipeline resolve_copy_pipeline = gpu::vulkan::objects::CreateComputePipeline(
++            vulkan_device, resolve_copy_pipeline_layout_,
++            draw_resolution_scaled ? resolve_copy_shader_code.scaled
++                                   : resolve_copy_shader_code.unscaled,
++            draw_resolution_scaled ? resolve_copy_shader_code.scaled_size_bytes
++                                   : resolve_copy_shader_code.unscaled_size_bytes);
++        if (resolve_copy_pipeline == VK_NULL_HANDLE) {
++          REXGPU_ERROR(
++              "VulkanRenderTargetCache: Failed to create the resolve copy "
++              "pipeline {}",
++              resolve_copy_shader_info.debug_name);
++          return false;
++        }
++        vulkan_device->SetObjectName(VK_OBJECT_TYPE_PIPELINE, resolve_copy_pipeline,
++                                     resolve_copy_shader_info.debug_name);
++        resolve_copy_pipelines_[i] = resolve_copy_pipeline;
++        return true;
++      });
++  if (!resolve_copy_pipelines_created) {
++    Shutdown();
++    return false;
+   }
+ 
+   if (path_ == Path::kHostRenderTargets) {
+diff --git a/src/gpu/xenos/vulkan/texture_cache.cpp b/src/gpu/xenos/vulkan/texture_cache.cpp
+index c1c61d10..e87ee812 100644
+--- a/src/gpu/xenos/vulkan/texture_cache.cpp
++++ b/src/gpu/xenos/vulkan/texture_cache.cpp
+@@ -24,6 +24,7 @@
+ #include "gpu/xenos/vulkan/command_processor.h"
+ #include "gpu/xenos/vulkan/deferred_command_buffer.h"
+ #include "gpu/xenos/vulkan/texture_cache.h"
++#include "gpu/xenos/parallel_for.h"
+ #include <rex/math.h>
+ #include "gpu/xenos/host/vulkan/vulkan_mem_alloc.h"
+ #include "gpu/xenos/host/vulkan/ui_sampler.h"
+@@ -2761,9 +2762,9 @@ bool VulkanTextureCache::Initialize() {
+         shaders::kTextureLoadDepthFloatScaledCS, sizeof(shaders::kTextureLoadDepthFloatScaledCS));
+   }
+ 
+-  for (size_t i = 0; i < kLoadShaderCount; ++i) {
++  const bool load_pipelines_created = ParallelFor(kLoadShaderCount, [&](size_t i) {
+     if (!load_shaders_needed[i]) {
+-      continue;
++      return true;
+     }
+     const std::pair<const u32*, size_t>& current_load_shader_code = load_shader_code[i];
+     REX_ASSERT(current_load_shader_code.first != nullptr);
+@@ -2791,6 +2792,10 @@ bool VulkanTextureCache::Initialize() {
+         }
+       }
+     }
++    return true;
++  });
++  if (!load_pipelines_created) {
++    return false;
+   }
+ 
+   if (device_properties.nullDescriptor) {

@@ -85,7 +85,8 @@ Worked on 2026-11-25. Each item says what is done and what is still open.
     - **Fixed: no shader cache in packaged builds.** The SDK's default `app.cache_root` is
       empty, which stores nothing. Only `run_win.cmd` passed a folder. The port now defaults to
       `cache/` beside `user/`.
-      - A cold-cache run had a 161 ms hitch that the warm run did not.
+      - A cold-cache run had a 161 ms hitch that the warm run did not. That understated it: the
+        graphics driver had the shaders in a cache of its own (item 36).
       - Checked: the first run creates the cache, and the second loads from it.
     - **Added:** Options > Anti-aliasing (FXAA, the SDK's swap post effect). It costs no
       measurable fps, and the broadcast text stays sharp.
@@ -165,7 +166,7 @@ Worked on 2026-11-25; items 13-16 are done.
 
 18. **The work exists only on this disk: mostly done.**
     - The project is on GitHub.
-    - The SDK branch `ncaabb10-fixes` still has no remote. Its seventeen patches are in `patches/`,
+    - The SDK branch `ncaabb10-fixes` still has no remote. Its twenty patches are in `patches/`,
       and `tools/setup_sdk.cmd` / `.sh` rebuild the branch's source from them on a clean
       v0.11.0.
 19. **There's no regression suite or CI.**
@@ -699,3 +700,45 @@ Worked on 2026-11-25; items 13-16 are done.
       has exactly the color of the Notre Dame logo's border there, and is one texel of a texture
       stretched over the screen: most likely the game's own art. Not compared with a console.
     - Linux (WSL) builds with 0 warnings and reaches the title. Neither fix was tried there.
+36. **First start without shader hitches, and two smaller fixes (2026-12-14).** Windows, A750,
+    Release.
+    - **How a first start was measured.** The graphics driver keeps its own shader cache per
+      program, so an empty `cache/` alone is not a first start. These runs used a copy of the game
+      under a name the driver had not seen, with a new cache folder: boot, menus, team select,
+      tip-off and the first plays.
+    - **Fixed: freezes while shaders compile.** A first start compiled 155 to 163 pipelines in the
+      middle of things. `src/shader_seed.cpp` now fills a new cache before the game starts, from the
+      player's own files (README, "app.cache_root"), and the SDK compiles it all at the launch.
+      - Direct3D 12, same build, one after the other while another program used the computer: the
+        long frames after the boot were 505, 739 and 531 ms without it, and 132, 94 and 94 ms with
+        it. No pipeline was compiled during play.
+      - The cost is a 2.4 to 2.8 s wait at the first launch with nothing else running, about 11 s
+        on Vulkan (Intel's Windows driver), with a message on screen. Later starts take under
+        0.1 s for it.
+      - The list has 325 shaders and 222 pipelines for Direct3D 12, and 198 for Vulkan. A tour of
+        the menus, the player and coach editors and a full game at another arena needed nothing
+        more on Direct3D 12. Not toured since: the tournaments and Dynasty games. A shader that is
+        not in the list compiles when it is drawn, as before.
+      - Audited: the list holds where each shader is, checksums, the pipelines' hashes and render
+        states, and the words Direct3D fills in, all in vertex fetch instructions except three zeros
+        of padding. One shader whose nearest copy in the files differed in four arithmetic words
+        (shader code) was left out; the tool now refuses such a match, and
+        `tools/shader_seed.py --check` proves the list from the game files alone. A run of a copy
+        with default folders wrote only `cache/`, and left a copy of the saves and the options file
+        byte for byte the same. A cache file it cannot read, such as one another copy of the game
+        has open, is left alone.
+      - Checked: a second start adds nothing; caches from older runs, and ones cut short by a crash,
+        are completed; 2x resolution; `NCAABB10_SHADER_SEED=0`.
+      - Left: one long frame, 106 to 363 ms over three runs, during the first load into team
+        select. Most likely the SDK compiling its own depth copy shaders on demand; not confirmed.
+        A warm start does not have it.
+    - **Fixed: the launcher could miss a quick controller press.** It drew 10 frames a second, and a
+      button held for 80 ms fell between two of them in about one start in four. Now 60 (SDK patch
+      `idle-overlay-rate`); 8 starts of 8 took the press.
+    - **Fixed: the game's clock could run fast** (SDK patch `guest-clock-rate`). 18% with eight
+      threads reading it without pause, in a unit test. How far it was off in the game was not
+      measured.
+    - **Open: play runs at 60.7 fps, not 60.** Steady, before and after the clock fix, while the
+      menus hold 60.0. Not understood; nothing looks or sounds wrong from it.
+    - Linux (WSL, software Vulkan): builds with 0 warnings, fills a new cache with the Vulkan
+      list, and reaches the title. Not played further there.

@@ -22,4 +22,7 @@ void UninstallUI();
  */
 bool RunLauncher(rex::app::TitleApp& app);
 
+/** Says over the black window that a first start takes longer, until the game draws. UI thread. */
+void ShowPreparing();
+
 }  // namespace ncaabb10::frontend

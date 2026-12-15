@@ -1177,6 +1177,7 @@ std::string PlayerPadName(uint32_t user, std::set<SDL_JoystickID>& named) {
 struct Notice {
   std::string text;
   std::chrono::steady_clock::time_point until;
+  bool until_game_draws = false;  // Gone with the game's first frames, if those come sooner.
 };
 std::vector<Notice> g_notices;
 bool g_hud_added = false;
@@ -1189,7 +1190,10 @@ class Hud final : public rex::ui::DialogBase {
 
   bool Draw(ImGuiIO& io) override {
     const auto now = std::chrono::steady_clock::now();
-    std::erase_if(g_notices, [&](const Notice& notice) { return notice.until <= now; });
+    const bool drawing = g_graphics && g_graphics->GetFrameStats().frame_count > 2;
+    std::erase_if(g_notices, [&](const Notice& notice) {
+      return notice.until <= now || (notice.until_game_draws && drawing);
+    });
     // With the counter on it stays from the launcher on, and draws the counter once the game runs.
     if (g_notices.empty() && !Settings().show_fps.Get()) {
       return false;  // Removed; ShowNotice or Options adds it again.
@@ -1235,7 +1239,7 @@ void AddHud() {
 
 void ShowNotice(std::string text, std::chrono::seconds duration = std::chrono::seconds(4)) {
   REXLOG_INFO("ncaabb10: notice: {}", text);
-  g_notices.push_back({std::move(text), std::chrono::steady_clock::now() + duration});
+  g_notices.push_back({.text = std::move(text), .until = std::chrono::steady_clock::now() + duration});
   if (g_notices.size() > 3) {
     g_notices.erase(g_notices.begin());
   }
@@ -3308,6 +3312,11 @@ void UninstallUI() {
   if (AdoptOtherChanges()) {
     Save();
   }
+}
+
+void ShowPreparing() {
+  ShowNotice("Preparing the game's shaders. This is only needed once.", std::chrono::minutes(5));
+  g_notices.back().until_game_draws = true;
 }
 
 bool RunLauncher(rex::app::TitleApp& app) {

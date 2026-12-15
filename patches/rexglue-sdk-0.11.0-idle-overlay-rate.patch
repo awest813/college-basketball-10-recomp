@@ -1,0 +1,30 @@
+diff --git a/src/gpu/present_thread.cpp b/src/gpu/present_thread.cpp
+index f743ad50..cb65b61e 100644
+--- a/src/gpu/present_thread.cpp
++++ b/src/gpu/present_thread.cpp
+@@ -19,6 +19,10 @@ namespace rex::gpu {
+ namespace {
+ 
+ constexpr u32 kFrameWaitMs = 100;
++// With no title presenting (a launcher, a load) only the overlay changes. At the wait above it drew
++// 10 times a second, and lost a controller button held for less than that.
++constexpr u32 kIdleFrameWaitMs = 16;
++constexpr auto kIdleAfter = std::chrono::milliseconds(250);
+ constexpr auto kSkipDelay = std::chrono::milliseconds(5);
+ constexpr auto kSleepStep = std::chrono::milliseconds(20);
+ 
+@@ -37,9 +41,13 @@ void SleepUntil(std::chrono::steady_clock::time_point deadline, const std::stop_
+ 
+ void GraphicsSystem::State::PresentLoop(const std::stop_token& stop) {
+   auto next_present = std::chrono::steady_clock::now();
++  auto last_frame = next_present - kIdleAfter;
+   while (!stop.stop_requested()) {
+-    const rex::gpu::FrameStatus status = driver->WaitForFrame(kFrameWaitMs);
++    const bool idle = std::chrono::steady_clock::now() - last_frame >= kIdleAfter;
++    const rex::gpu::FrameStatus status =
++        driver->WaitForFrame(idle ? kIdleFrameWaitMs : kFrameWaitMs);
+     if (status.new_frame) {
++      last_frame = std::chrono::steady_clock::now();
+       CountFrame();
+     }
+ 

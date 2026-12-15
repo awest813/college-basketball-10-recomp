@@ -29,6 +29,7 @@
 
 #include "generated/default/ncaabb10_init.h"
 #include "frontend.h"
+#include "shader_seed.h"
 #include "ncaabb10_git.h"  // NCAABB10_GIT, written by the build (cmake/git_rev.cmake)
 
 namespace {
@@ -461,6 +462,9 @@ class Ncaabb10App : public rex::app::TitleApp {
     auto& bindings = GetInput().GetKeyBindings();
     for (const auto& error : bindings.TakeParseErrors()) {
       REXLOG_WARN("ncaabb10: key binding: {}", error);
+    }
+    if (ncaabb10::SeedShaderCache(title)) {
+      ncaabb10::frontend::ShowPreparing();
     }
     return TitleApp::OnTitleLaunch(title);
   }

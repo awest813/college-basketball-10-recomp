@@ -232,7 +232,7 @@ an extracted folder.
 
 ## Patched SDK (recommended for Release)
 
-Seventeen patches fix SDK 0.11.0 bugs, cut this game's cost, or add what it needs:
+Twenty patches fix SDK 0.11.0 bugs, cut this game's cost, or add what it needs:
 
 - `patches/rexglue-sdk-0.11.0-texture-watch-race.patch`: the texture cache could stop watching a
   texture the CPU was still filling, leaving the broadcast text (score bar, lineups, rankings)
@@ -304,6 +304,15 @@ Seventeen patches fix SDK 0.11.0 bugs, cut this game's cost, or add what it need
 - `patches/rexglue-sdk-0.11.0-manifest-stamp.patch`: code generation rewrote
   `ncaabb10_manifest.toml` even when nothing in it changed, so every build ran it and CMake again.
   Adapted from NCAA BB Forever.
+- `patches/rexglue-sdk-0.11.0-parallel-host-pipelines.patch`: the SDK compiled its own compute
+  shaders (texture loading, resolves) one after another at the start, over a second on a first run.
+  They now compile on every core.
+- `patches/rexglue-sdk-0.11.0-idle-overlay-rate.patch`: with no game running, as in the launcher,
+  the window drew 10 frames a second and missed a controller button held for less than that. It now
+  draws 60.
+- `patches/rexglue-sdk-0.11.0-guest-clock-rate.patch`: the game's clock could run fast, since a
+  slice of time was counted twice when two threads read it at once, and on Linux each read lost a
+  fraction of a tick. It now keeps the computer's rate (two new SDK unit tests).
 
 `tools\setup_sdk.cmd [jobs] [release|debug|relwithdebinfo|all]` sets them up beside this folder.
 It skips any step that is already done, so after a failure fix the cause and run it again:
@@ -427,6 +436,8 @@ breakpoint can go on the game's own instructions.
 | `NCAABB10_BOOTFLOW_FIX=0` | Turns off the fix for the shootaround "LOADING" box that could stay up for the session |
 | `NCAABB10_POSE_REDRAW=0` | Draws the ESPN.com story picture only once, as the game does: black when its pipelines are not compiled yet |
 | `NCAABB10_CAPTURE_READBACK=0` | Turns off the fix for saved replay photos and clips, which are noise without it |
+| `NCAABB10_SHADER_SEED=0` | Leaves a new shader cache empty, so shaders compile as they are first drawn |
+| `NCAABB10_IMAGE_DUMP=<file>` | Writes the loaded game image, which `tools/shader_seed.py` needs |
 | `NCAABB10_INPUT_FILE=<file>` | Follows the file for test input (see Automated testing) |
 | `NCAABB10_TEST_ISO=<iso>` | Starts the disc image setup on that file |
 | `NCAABB10_TEST_IMPORT=<folder>` | Starts **Bring over saves** from that folder |
@@ -474,8 +485,15 @@ override them) matter as well:
   displays.
 - `app.cache_root={app.root}/cache`: compiled shaders and pipelines are kept in `cache/` beside
   `user/` and loaded on later runs (`run_win.cmd` uses `out\cache`). The SDK's default is no
-  cache folder, which keeps nothing: every run compiled each shader again as it first appeared,
-  with hitches up to 160 ms in the first minutes of a game that a warm cache does not have.
+  cache folder, which keeps nothing: every run compiled each shader again as it first appeared.
+- A new cache is filled before the game starts (`src/shader_seed.cpp`): the shaders are taken from
+  your own game files, and the list of where they are and what they are drawn with is in
+  `src/shader_seed.inc`, which has no shader code. The first start then spends a few seconds on
+  "Preparing the game's shaders" (about 10 on Vulkan on Windows), instead of freezing for up to
+  0.7 s at a time in the menus and at the tip-off. To add shaders to the list, play with a cache
+  folder and run `tools/shader_seed.py` (its header says how); `--check` proves that the list
+  still rebuilds every shader and holds no shader code. Only `cache/` is written: the saves and the
+  options file are not touched.
 - Render resolution 2x (1440p) held 60 fps in game on the A750 and 3x (2160p) about 40; the first
   start after a change spends a second or two rebuilding pipelines. FXAA (Options, Anti-aliasing)
   costs no measurable fps. Neither does Sharpening (`gpu.xenos.present_sharpness`, 50% by
