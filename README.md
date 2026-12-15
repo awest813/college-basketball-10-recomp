@@ -96,7 +96,7 @@ Options (F1) has:
 - **Display:** fullscreen, aspect ratio, render resolution, anti-aliasing (FXAA), sharpening, and
   a frame rate counter for the top right corner.
 - **Graphics:** the graphics card (when the computer has more than one), texture filtering, vsync,
-  render path.
+  steady 60 Hz pacing, render path.
 - **Audio:** volume, mute.
 - **Controls:** which controller is which player, keyboard as controller, vibration (**Test**
   rumbles every controller), all controllers as player 1, and stick deadzones. Under **Keyboard

@@ -51,7 +51,7 @@ index a581d618..f74c986a 100644
  
  void CommandProcessor::WorkerThreadMain() {
 diff --git a/src/gpu/xenos/command_processor.h b/src/gpu/xenos/command_processor.h
-index 49e5819e..c8b8a142 100644
+index 49e5819e..e08777ea 100644
 --- a/src/gpu/xenos/command_processor.h
 +++ b/src/gpu/xenos/command_processor.h
 @@ -19,6 +19,7 @@
@@ -62,17 +62,18 @@ index 49e5819e..c8b8a142 100644
  #include <unordered_map>
  #include <vector>
  
-@@ -117,7 +118,8 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
+@@ -116,8 +117,8 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
+   virtual void ClearCaches();
    virtual void InvalidateGPUMemory();
  
-   // "Desired" is for the external thread managing the post processing effect.
+-  // "Desired" is for the external thread managing the post processing effect.
 -  void SetDesiredSwapPostEffect(SwapPostEffect swap_post_effect);
 +  /** The effect a gpu.xenos.swap_post_effect value names; unknown names are kNone. */
 +  static SwapPostEffect ParseSwapPostEffect(std::string_view effect_name);
    /**
     * Issues a swap. The front buffer may be a texture written by the CPU, not a resolve destination.
     */
-@@ -361,7 +363,8 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
+@@ -361,7 +362,8 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
                           IndexBuffer* index_buffer_info, bool major_mode_explicit) = 0;
    virtual bool IssueCopy() = 0;
  
@@ -82,7 +83,7 @@ index 49e5819e..c8b8a142 100644
  
    ReadbackResolveMode GetReadbackResolveMode(bool legacy_readback_resolve_enabled) const;
    bool IsReadbackMemexportEnabled() const;
-@@ -404,9 +407,6 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
+@@ -404,9 +406,6 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
    Shader* active_vertex_shader_ = nullptr;
    Shader* active_pixel_shader_ = nullptr;
  
@@ -155,3 +156,32 @@ index ba1aa218..f94d5fd7 100644
    REX_SETTING(bool, store_shaders, true,
                "Keep compiled shaders on disk and load them on later runs to avoid stutter");
    REX_SETTING(bool, mrt_edram_used_range_clamp_to_min, true,
+diff --git a/tests/unit/gpu/xenos_base_test.cpp b/tests/unit/gpu/xenos_base_test.cpp
+index a7cd3438..0393e0c9 100644
+--- a/tests/unit/gpu/xenos_base_test.cpp
++++ b/tests/unit/gpu/xenos_base_test.cpp
+@@ -25,6 +25,7 @@
+ 
+ #include "fake_driver_context.h"
+ #include "fake_title_context.h"
++#include "gpu/xenos/command_processor.h"
+ #include "gpu/xenos/null/null_xenos_graphics_driver.h"
+ #include "gpu/xenos/shared_memory.h"
+ #include "test_memory.h"
+@@ -308,3 +309,16 @@ REX_TEST_CASE_METHOD(Fixture, "the vblank is unlocked only without vsync, and wh
+   REQUIRE(driver.unlock_vblank_without_vsync.Set(unlock));
+   driver.Shutdown();
+ }
++
++REX_TEST_CASE("swap post effect names parse as the setting allows, and older spellings",
++              "[gpu][xenos]") {
++  using rex::gpu::CommandProcessor;
++  using Effect = CommandProcessor::SwapPostEffect;
++  CHECK(CommandProcessor::ParseSwapPostEffect("none") == Effect::kNone);
++  CHECK(CommandProcessor::ParseSwapPostEffect("fxaa") == Effect::kFXAA);
++  CHECK(CommandProcessor::ParseSwapPostEffect("fxaa_extreme") == Effect::kFXAAExtreme);
++  CHECK(CommandProcessor::ParseSwapPostEffect("FXAA-Extreme") == Effect::kFXAAExtreme);
++  CHECK(CommandProcessor::ParseSwapPostEffect("extreme") == Effect::kFXAAExtreme);
++  CHECK(CommandProcessor::ParseSwapPostEffect("") == Effect::kNone);
++  CHECK(CommandProcessor::ParseSwapPostEffect("smaa") == Effect::kNone);
++}

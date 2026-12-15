@@ -1719,11 +1719,15 @@ class OptionsDialog final : public rex::ui::DialogBase {
                  "Off is smoother: a frame never waits for the display to take it");
         {
           // Shown the other way round: the setting unlocks the title's vblank.
+          // With vsync on the game always gets 60 Hz, so the box has nothing to change: greyed.
           const char* const unlock = "gpu.xenos.unlock_vblank_without_vsync";
-          bool steady = GetShown(unlock) != "true";
+          const bool vsync = GetShown("gpu.vsync") == "true";
+          bool steady = vsync || GetShown(unlock) != "true";
+          ImGui::BeginDisabled(vsync);
           if (ImGui::Checkbox("Steady 60 Hz pacing", &steady)) {
             SetAndSave(unlock, steady ? "false" : "true");
           }
+          ImGui::EndDisabled();
           ImGui::SetItemTooltip(
               "On, the game gets the console's 60 Hz vblank and frames reach the display\n"
               "evenly, though one that runs long waits a whole refresh. Off, it paces itself\n"
