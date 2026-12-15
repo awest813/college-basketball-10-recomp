@@ -10,9 +10,10 @@
 // host presents whole frames, so the hook raises the threshold to 100% and a late frame always
 // flips at once. Early frames still wait for their target, so the frame rate cap is unchanged.
 //
-// In CPU-vs-CPU games the bursts of hitches in play (frames of 35 to 39 ms, in 2 to 4 five-second
-// windows of every game without it) became frames of at most 22 ms, with no frame over 33 ms.
-// NCAABB10_IMMEDIATE_FLIP=0 keeps the game's threshold.
+// Late frames are rare in play here: across seven CPU-vs-CPU games without the hook, four 5 s
+// windows held frames over 33 ms (about 30 frames in all, up to 39 ms); three games with it had
+// none. Frame rate and frame times are otherwise the same. NCAABB10_IMMEDIATE_FLIP=0 keeps the
+// game's threshold.
 //
 // The layout of the word and the idea come from the NCAA BB Forever port (MIT; its
 // force_interval.cpp hooks two instructions inside the function, this wraps the whole call). Its

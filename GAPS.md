@@ -806,10 +806,15 @@ Worked on 2026-11-25; items 13-16 are done.
       stays on.
     - **Fixed (`src/present_flip.cpp`):** the game's Direct3D present flips a late frame at once
       only if it is less than 8% of a vblank late; otherwise it waits for the next vblank, and a
-      frame a little slow shows for 33 ms. In every game without the fix (six of them) 2 to 4 play
-      windows held frames of 35 to 39 ms; in two games with it, none did, and the worst play frame
-      was 22 ms (59.98 and 59.79 fps in play, against 59.0 to 59.25). This is the likeliest cause of
-      the bursts of hitches after scores. `NCAABB10_IMMEDIATE_FLIP=0` turns it off.
+      frame a little slow shows for 33 ms. `NCAABB10_IMMEDIATE_FLIP=0` turns it off.
+      **Corrected the same day:** the first count (2 to 4 hitch windows in every game without the
+      fix, none with it) took the edges of the game's 30 fps cinematics for hitches in play: a 5 s
+      window that is partly cinematic averages under 25 ms and holds 35 to 51 ms frames at the
+      switch. Counting only windows with no 30 fps neighbour,
+      seven games without the fix had four hitch windows (about 30 frames over 33 ms, up to 39 ms)
+      and three games with it had none. The fix stays on: it is right in principle and costs
+      nothing measurable, but real hitches in play were already rare, so it is not the answer to
+      the freezes reported after scores.
     - **Checked, nothing to do:**
       - The game asks for interval 2 (30 fps) in some presentation scenes, 10 to 45 s at a time.
         Forcing interval 1 there (the NCAA BB Forever port's other switch) kept them at 30.2 to
@@ -825,3 +830,26 @@ Worked on 2026-11-25; items 13-16 are done.
     - 23 patches rebuild the SDK branch's tree exactly. Options file and saves unchanged by the
       tests. Not built on Linux; the SDK change has a POSIX side (the polling sleeps call the
       existing ones).
+
+39. **Animation and rendering check (2026-12-15).** Windows, A750, Direct3D 12, Release, CPU-vs-CPU
+    games. Looking for the player freezes after scores and the "subtle rendering issues".
+    - **Rendering against the exact path:** in-play shots with the default `rtv` path, with
+      `depth_float24_convert_in_pixel_shader` and `depth_float24_round` on, and with `rov` (the
+      SDK's exact EDRAM emulation). The speckled shadows around players' feet and the dot pattern
+      on the painted floor look the same in all three, and the shoes have no contact shadow at
+      tip-off in all three: that is the game's own dithered shadow, not an emulation fault. The
+      title and attract screens under `rtv` and `rov` differ only in their animated flares and
+      blinking text (the static art matches to the pixel; `rov` runs a screen behind, being slow).
+    - **Draws skipped while pipelines compile:** none in play with a filled cache, and one in a
+      whole game with a brand-new cache (the shader list seeds 222 pipelines at start). So a
+      player is never left undrawn or unposed for that reason.
+    - **Memexport (vertex shaders writing posed vertices to memory):** this game draws none, so a
+      skipped skinning pass cannot freeze a player in a stale pose.
+    - **The 30 fps scenes** (shots every 3 s matched to the switches): the pre-game intro and
+      tip-off setup, a stoppage with a player card, and halftime (stats and recap screens). The
+      switch in or out holds a frame or two of 35 to 51 ms, which may read as a stutter.
+    - **Not found:** a cause for single players freezing for a few frames after a score. The whole
+      picture holds 60 fps in play, the shaders and the posing are ruled out above, and the
+      on-demand animation loads take under 2 ms. A clip from a player would show whether it is
+      the game's own animation behaviour (reviews of the original mention odd animations) or
+      something here.

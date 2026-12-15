@@ -480,10 +480,12 @@ override them) matter as well:
 - `src/gpu_wait.cpp` makes the game's Direct3D GPU wait sleep instead of spinning a core
   (`NCAABB10_GPU_WAIT_SPIN=1` restores the spin).
 - `src/present_flip.cpp` flips a late frame at once. The game flips one only if it is less than 8%
-  of a vblank late, so a frame a little slow became a 33 ms one, in bursts after some plays. With
-  it, CPU-vs-CPU games had no frame over 33 ms in play (every game without it had 2 to 4 five
-  second windows of 35 to 39 ms frames); the worst became 22 ms. `NCAABB10_IMMEDIATE_FLIP=0`
-  keeps the game's rule.
+  of a vblank late, so a frame a little slow became a 33 ms one. Such frames are rare in play:
+  seven CPU-vs-CPU games without it had four 5 s windows with frames over 33 ms (up to 39 ms),
+  three games with it had none. `NCAABB10_IMMEDIATE_FLIP=0` keeps the game's rule.
+- The game itself drops to 30 fps for its cinematics (the pre-game intro, some stoppages with a
+  player card, halftime), and the switch in or out holds a frame or two of 35 to 51 ms. Forcing
+  every vblank there leaves them at 30 fps: another limit in the game holds them.
 - `gpu.xenos.execute_unclipped_draw_vs_on_cpu` defaults to `true` (Xenia's default; the SDK's is
   `false`). The practice court behind the main menu draws an unclipped rectangle with an 8192
   scissor into a 4x MSAA view of its depth buffer. Without running that vertex shader on the CPU
