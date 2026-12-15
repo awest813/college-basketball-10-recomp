@@ -752,5 +752,20 @@ Worked on 2026-11-25; items 13-16 are done.
       refreshes per 5 s without a new frame: the variable refresh followed the game). The timer
       drifts slowly against the display (about 7% of a refresh in 30 s), so its frames cross the
       refresh edge every few minutes; not seen to cause more than a hitch or two.
+    - **Play after the change, measured from inside the renderer** (temporary probes, not
+      kept). 900 game frames copied at the swap: no frame repeated, and on every panning frame
+      the camera moved within 3% of its neighbours' step, so the game steps motion evenly.
+      Timing of the GPU command thread per frame in a 4 minute CPU game: about 3.3 ms of draws,
+      2.3 ms of other packets, under 1 ms for the swap, and about 10 ms waiting on one word of
+      memory the game writes (`1FC9B006`, its flip go-ahead; the normal pacing wait). Only two
+      play frames ran long on their own, 50 and 67 ms, each with 34-45 ms spent in draws (one
+      off work inside a draw, probably a new texture). Every other long frame was a loading
+      screen or one of the game's 30 fps scenes. Spinning GPU waits instead of sleeping them
+      changed nothing measurable (1.39% against 0.72-1.49% of frames over 33 ms).
+    - **Open: the first team-select visit stalls about 250 ms** on a new driver cache: the SDK
+      builds 14 of its own render target transfer and dump pipelines in one frame, 15-22 ms
+      each (timed with a temporary log). They are SDK shaders, so the game's list cannot carry
+      them; building them in parallel needs `GetOrCreateTransferPipelines` split from its shared
+      scratch buffer. Later starts take them from the driver's cache.
     - Linux (WSL, software Vulkan): builds with 0 warnings, fills a new cache with the Vulkan
       list, and reaches the title. Not played further there.
