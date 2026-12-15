@@ -232,7 +232,7 @@ an extracted folder.
 
 ## Patched SDK (recommended for Release)
 
-Twenty patches fix SDK 0.11.0 bugs, cut this game's cost, or add what it needs:
+Twenty-one patches fix SDK 0.11.0 bugs, cut this game's cost, or add what it needs:
 
 - `patches/rexglue-sdk-0.11.0-texture-watch-race.patch`: the texture cache could stop watching a
   texture the CPU was still filling, leaving the broadcast text (score bar, lineups, rankings)
@@ -313,6 +313,10 @@ Twenty patches fix SDK 0.11.0 bugs, cut this game's cost, or add what it needs:
 - `patches/rexglue-sdk-0.11.0-guest-clock-rate.patch`: the game's clock could run fast, since a
   slice of time was counted twice when two threads read it at once, and on Linux each read lost a
   fraction of a tick. It now keeps the computer's rate (two new SDK unit tests).
+- `patches/rexglue-sdk-0.11.0-real-vblank-option.patch`: without vsync the SDK signalled the
+  game's vblank every millisecond, so it paced itself at 60.7 fps. A new setting,
+  `gpu.xenos.unlock_vblank_without_vsync` (on by default, as before), keeps the 60 Hz vblank when
+  off. A GPU wait cut short by closing the game no longer logs an error (one new SDK unit test).
 
 `tools\setup_sdk.cmd [jobs] [release|debug|relwithdebinfo|all]` sets them up beside this folder.
 It skips any step that is already done, so after a failure fix the cause and run it again:
@@ -471,10 +475,18 @@ override them) matter as well:
   the SDK sizes the target to all of EDRAM, it wraps over the color buffer, and the court went black
   for 5 to 10 seconds whenever no light flares were on screen. It costs about 1 fps in game
   (57.1 against 58.4) and lowers GPU use (57% against 70%).
-- `gpu.vsync=false` (with `gpu.d3d12.allow_tearing=false`): the game paces itself on the SDK's
-  60 Hz vblank, and waiting for the display's vsync as well made it miss frames whenever the two
-  clocks drifted into phase (12 of 24 five-second windows at a clean 60 with vsync, 22 of 24
-  without). Frames still do not tear: the swap chain shows the newest one on each refresh.
+- `gpu.vsync=false` (with `gpu.d3d12.allow_tearing=false`): waiting for the display's vsync tied
+  presents to a second clock, and frames were missed whenever the two drifted into phase (12 of 24
+  five-second windows at a clean 60 with vsync). Frames still do not tear: the swap chain shows
+  the newest one on each refresh.
+- `gpu.xenos.unlock_vblank_without_vsync=false`: without vsync the SDK signalled the game's
+  vblank every millisecond, and the game paced play on its own timer at 60.7 fps, out of step
+  with a 60 Hz display. Frames landed anywhere in the refresh; in a CPU game, stretches had 60 to
+  130 refreshes in 5 s without a new frame (motion stuttered), and a variable refresh monitor
+  wandered between 61 and 67 Hz chasing it. With the console's 60 Hz vblank every play window
+  was 300 frames for 300 refreshes. The cost: a frame that runs over 16.7 ms waits a whole
+  refresh, about 1% of play frames against 0.2-0.3% before. Options > Graphics > Steady 60 Hz
+  pacing switches it.
 - `gpu.vulkan.allow_present_mode_immediate=false`: the same for Vulkan (Linux). Without vsync the
   SDK picked the immediate present mode, which tears; now it picks mailbox, which shows the newest
   whole frame on each refresh (Mesa and NVIDIA offer it). A driver without mailbox falls back to
@@ -529,10 +541,10 @@ driver recording the frame's D3D12 commands (15-19%), copying guest memory the g
 frame into the GPU's copy (12-16%, about 700 MB/s), page protection for those watches (about 5%)
 and register writes (about 9%). Tried and left off:
 
-- Keeping the title's vblank at 60 Hz with `gpu.vsync=false` (an SDK experiment, not kept; the
-  SDK ties both to `gpu.vsync` and raises it every 1 ms without vsync): the game waits
-  for a vblank per frame, so frames a little over 16.7 ms turn into 33 ms ones (50-54 fps). The
-  SDK's 1 ms vblank without vsync lets them slip by a millisecond instead.
+- Timing the game's vblank from the monitor's own (`IDXGIOutput::WaitForVBlank`) instead of a
+  60 Hz timer, to stop the timer's slow drift against the display: on a variable refresh monitor
+  the refresh follows the game, the two waited on each other, and play had 11 refreshes in 5 s
+  without a new frame against 0.1 with the timer.
 - `gpu.xenos.clear_memory_page_state=false`: the SDK re-uploads every CPU-supplied page each frame
   by default (Xenia only does this for a few games); off cuts the copies from about 700 to 480 MB/s
   but did not change fps (58.4-59.5 against 58.9-59.1), and it would let writes the watches miss

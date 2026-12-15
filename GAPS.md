@@ -166,7 +166,7 @@ Worked on 2026-11-25; items 13-16 are done.
 
 18. **The work exists only on this disk: mostly done.**
     - The project is on GitHub.
-    - The SDK branch `ncaabb10-fixes` still has no remote. Its twenty patches are in `patches/`,
+    - The SDK branch `ncaabb10-fixes` still has no remote. Its twenty-one patches are in `patches/`,
       and `tools/setup_sdk.cmd` / `.sh` rebuild the branch's source from them on a clean
       v0.11.0.
 19. **There's no regression suite or CI.**
@@ -738,7 +738,19 @@ Worked on 2026-11-25; items 13-16 are done.
     - **Fixed: the game's clock could run fast** (SDK patch `guest-clock-rate`). 18% with eight
       threads reading it without pause, in a unit test. How far it was off in the game was not
       measured.
-    - **Open: play runs at 60.7 fps, not 60.** Steady, before and after the clock fix, while the
-      menus hold 60.0. Not understood; nothing looks or sounds wrong from it.
+    - **Fixed: play ran at 60.7 fps, not 60, and motion stuttered.** With `gpu.vsync=false` the
+      SDK signalled the vblank every millisecond, so the game paced play on its own timer (60.7
+      even with a 50 Hz refresh set). Against a 60 Hz display frames landed anywhere in the
+      refresh: a probe of present times against DWM's vblank found 60-130 refreshes in 5 s
+      without a new frame in long stretches of a CPU game, and the variable refresh monitor
+      wandering between 61 and 67 Hz. SDK patch `real-vblank-option` adds
+      `gpu.xenos.unlock_vblank_without_vsync`; the port sets it off, so the game gets the
+      console's 60 Hz: 39 of 39 play windows had 300 frames for 300 refreshes, presents within a
+      tight band of the refresh. Cost, in three pairs of CPU games: 0.7-1.5% of play frames over
+      33 ms against 0.2-0.8%, since a frame over 16.7 ms now waits a refresh. Options > Graphics
+      > Steady 60 Hz pacing switches it. Timing the vblank from the monitor instead was worse (11
+      refreshes per 5 s without a new frame: the variable refresh followed the game). The timer
+      drifts slowly against the display (about 7% of a refresh in 30 s), so its frames cross the
+      refresh edge every few minutes; not seen to cause more than a hitch or two.
     - Linux (WSL, software Vulkan): builds with 0 warnings, fills a new cache with the Vulkan
       list, and reaches the title. Not played further there.

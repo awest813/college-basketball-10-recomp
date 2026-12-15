@@ -1716,7 +1716,20 @@ class OptionsDialog final : public rex::ui::DialogBase {
         ImGui::SetItemTooltip("Game default filters as the console did. Higher values sharpen\n"
                               "the floor at a distance; 16x cost nothing measurable on an Arc A750.");
         Checkbox("Wait for display vsync", "gpu.vsync",
-                 "Off is smoother: the game paces itself at 60 fps");
+                 "Off is smoother: a frame never waits for the display to take it");
+        {
+          // Shown the other way round: the setting unlocks the title's vblank.
+          const char* const unlock = "gpu.xenos.unlock_vblank_without_vsync";
+          bool steady = GetShown(unlock) != "true";
+          if (ImGui::Checkbox("Steady 60 Hz pacing", &steady)) {
+            SetAndSave(unlock, steady ? "false" : "true");
+          }
+          ImGui::SetItemTooltip(
+              "On, the game gets the console's 60 Hz vblank and frames reach the display\n"
+              "evenly, though one that runs long waits a whole refresh. Off, it paces itself\n"
+              "at about 60.7 fps, and motion can stutter on a 60 Hz display. With vsync on,\n"
+              "the game always gets 60 Hz.");
+        }
         // Each renderer has its own setting; "any" is D3D12 on Windows and Vulkan elsewhere.
         const std::string driver = GetShown("gpu.driver");
 #if defined(_WIN32)

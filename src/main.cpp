@@ -320,12 +320,18 @@ class Ncaabb10App : public rex::app::TitleApp {
         // filtering is what the console did and costs less GPU time; live play holds 60 fps
         // (p95 17.6 ms) with it. Raise it for sharper floors at grazing angles.
         {"gpu.anisotropic_override", "-1"},
-        // The title paces itself on the SDK's emulated 60 Hz vblank. Waiting for the display's
-        // vsync as well ties the command processor to a second 60 Hz clock; when the two drift
-        // into phase a present blocks and the title misses a vblank (live play: 12 of 24 windows
-        // at a clean 60 with vsync, 22 of 24 without). Present without waiting, and without
-        // tearing: the flip model swap chain shows the newest frame on the display's refresh.
+        // Presents do not wait for the display: without tearing, the flip model swap chain shows
+        // the newest frame on the display's refresh. Waiting for vsync as well ties the command
+        // processor to a second clock; when the two drift into phase a present blocks and the
+        // title misses a vblank (live play: 12 of 24 windows at a clean 60 with vsync).
         {"gpu.vsync", "false"},
+        // Without vsync the SDK also signals the title's vblank every millisecond instead of 60
+        // times a second. The title then paced play on its own timer at 60.7 fps, out of step
+        // with a 60 Hz display: in a CPU game, frames landed anywhere in the refresh, and each
+        // 5 s of play had 65 refreshes without a new frame and 41 with two (jittery motion).
+        // With the console's 60 Hz vblank (SDK patch real-vblank-option) frames land at one
+        // point of the refresh and 39 of 39 windows had none of either.
+        {"gpu.xenos.unlock_vblank_without_vsync", "false"},
         // The title renders 16:9; keep that shape on 16:10 and ultrawide displays.
         {"ui.aspect_ratio", "16:9"},
         {"gpu.d3d12.allow_tearing", "false"},

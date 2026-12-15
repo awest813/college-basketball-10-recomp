@@ -1,0 +1,123 @@
+diff --git a/src/gpu/xenos/command_processor.cpp b/src/gpu/xenos/command_processor.cpp
+index f50da0ef..a581d618 100644
+--- a/src/gpu/xenos/command_processor.cpp
++++ b/src/gpu/xenos/command_processor.cpp
+@@ -631,8 +631,11 @@ void CommandProcessor::ExecuteIndirectBuffer(u32 ptr, u32 count) {
+   reader.SetWriteOffset(count * sizeof(u32));
+   do {
+     if (!ExecutePacket(&reader)) {
+-      REXGPU_ERROR("indirect buffer failed to execute a packet");
+-      REX_ASSERT_ALWAYS();
++      // A wait gives up when the processor stops, as it does when the title closes.
++      if (worker_running_) {
++        REXGPU_ERROR("indirect buffer failed to execute a packet");
++        REX_ASSERT_ALWAYS();
++      }
+       break;
+     }
+   } while (reader.GetReadCount());
+@@ -1021,7 +1024,7 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
+     if (!matched) {
+       if (wait >= 0x100) {
+         PrepareForWait();
+-        if (!graphics_system_->IsVSyncEnabled()) {
++        if (graphics_system_->IsVblankUnlocked()) {
+           back_off();
+         } else {
+           rex::platform::SleepFor(std::chrono::milliseconds(wait / 0x100));
+diff --git a/src/gpu/xenos/xenos_graphics_driver_base.cpp b/src/gpu/xenos/xenos_graphics_driver_base.cpp
+index fc4dffc5..6eec1a42 100644
+--- a/src/gpu/xenos/xenos_graphics_driver_base.cpp
++++ b/src/gpu/xenos/xenos_graphics_driver_base.cpp
+@@ -117,6 +117,10 @@ bool XenosGraphicsDriverBase::IsVSyncEnabled() const {
+   return graphics_settings_ != nullptr ? graphics_settings_->vsync.Get() : true;
+ }
+ 
++bool XenosGraphicsDriverBase::IsVblankUnlocked() const {
++  return !IsVSyncEnabled() && unlock_vblank_without_vsync.Get();
++}
++
+ u32 XenosGraphicsDriverBase::GetResolutionScaleX() const {
+   return static_cast<u32>(std::max<i32>(
+       1, graphics_settings_ != nullptr ? graphics_settings_->resolution_scale_x.Get() : 1));
+@@ -168,7 +172,7 @@ Result<void> XenosGraphicsDriverBase::AttachTitle(const TitleInfo& info, IPhysic
+     constexpr std::chrono::milliseconds kLongestSleep{50};
+     u64 last_frame_time = Clock::QueryGuestTickCount();
+     while (vsync_worker_running_) {
+-      u64 interval_ticks = IsVSyncEnabled() ? vsync_interval_ticks : no_vsync_interval_ticks;
++      u64 interval_ticks = IsVblankUnlocked() ? no_vsync_interval_ticks : vsync_interval_ticks;
+       DeliverVblanks(
+           Clock::QueryGuestTickCount(), last_frame_time, interval_ticks, kMaxVblankCatchUp,
+           [this] { MarkVblank(); }, [this] { return vsync_worker_running_.load(); });
+diff --git a/src/gpu/xenos/xenos_graphics_driver_base.h b/src/gpu/xenos/xenos_graphics_driver_base.h
+index 4892b3eb..43182f7b 100644
+--- a/src/gpu/xenos/xenos_graphics_driver_base.h
++++ b/src/gpu/xenos/xenos_graphics_driver_base.h
+@@ -112,6 +112,14 @@ class REX_GPU_XENOS_API XenosGraphicsDriverBase : public IXenosGraphicsDriver,
+    */
+   bool IsVSyncEnabled() const;
+ 
++  /**
++   * Reads gpu.vsync and gpu.xenos.unlock_vblank_without_vsync.
++   *
++   * @return True when the title's vertical blank comes every millisecond rather than at the
++   *         refresh rate, and GPU waits spin instead of sleeping.
++   */
++  bool IsVblankUnlocked() const;
++
+   /**
+    * Reads gpu.resolution_scale_x.
+    *
+diff --git a/src/gpu/xenos/xenos_settings.h b/src/gpu/xenos/xenos_settings.h
+index 807d4ec4..ba1aa218 100644
+--- a/src/gpu/xenos/xenos_settings.h
++++ b/src/gpu/xenos/xenos_settings.h
+@@ -73,6 +73,10 @@ class XenosSettings : public SettingOwner {
+               "Execute the unclipped draw vertex shader on the CPU");
+   REX_SETTING(bool, execute_unclipped_draw_vs_on_cpu_with_scissor, false,
+               "Execute the unclipped draw vertex shader on the CPU with scissor");
++  REX_SETTING(bool, unlock_vblank_without_vsync, true,
++              "With gpu.vsync off, signal the title's vertical blank every millisecond instead of "
++              "at the refresh rate, which unlocks titles that pace on it. Off, the title sees its "
++              "refresh rate either way, and gpu.vsync only decides whether presents wait");
+   REX_SETTING(bool, clear_memory_page_state, true,
+               "Refresh the page valid state from GPU written memory at frame end. Turning it off "
+               "lowers CPU cost but may break memory coherency");
+diff --git a/tests/unit/gpu/xenos_base_test.cpp b/tests/unit/gpu/xenos_base_test.cpp
+index 93afbe6c..a7cd3438 100644
+--- a/tests/unit/gpu/xenos_base_test.cpp
++++ b/tests/unit/gpu/xenos_base_test.cpp
+@@ -17,6 +17,7 @@
+ #include <utility>
+ #include <vector>
+ 
++#include <rex/gpu/graphics_system.h>
+ #include <rex/logging/log_category.h>
+ #include <rex/xenos/register.h>
+ #include <rex/xenos/format.h>
+@@ -285,3 +286,25 @@ REX_TEST_CASE_METHOD(Fixture,
+   driver.DetachTitle();
+   driver.Shutdown();
+ }
++
++REX_TEST_CASE_METHOD(Fixture, "the vblank is unlocked only without vsync, and when allowed",
++                     "[gpu][xenos]") {
++  FakeDriverContext context;
++  rex::gpu::GraphicsSettings graphics;
++  rex::gpu::null::NullXenosGraphicsDriver driver;
++  driver.SetGraphicsSettings(&graphics);
++  REQUIRE(driver.Initialize(context));
++  const bool vsync = graphics.vsync.Get();
++  const bool unlock = driver.unlock_vblank_without_vsync.Get();
++
++  REQUIRE(graphics.vsync.Set(true));
++  CHECK_FALSE(driver.IsVblankUnlocked());
++  REQUIRE(graphics.vsync.Set(false));
++  CHECK(driver.IsVblankUnlocked());
++  REQUIRE(driver.unlock_vblank_without_vsync.Set(false));
++  CHECK_FALSE(driver.IsVblankUnlocked());
++
++  REQUIRE(graphics.vsync.Set(vsync));
++  REQUIRE(driver.unlock_vblank_without_vsync.Set(unlock));
++  driver.Shutdown();
++}
